@@ -5,3 +5,9 @@ gpiozero
 python-dotenv
 psutil
 simple-websocket
+tapo>=0.13,<0.14
+
+-r requirements-camera.txt
+spidev>=3.6; sys_platform == "linux"
+astral>=3.2,<4
+tzdata>=2024.1

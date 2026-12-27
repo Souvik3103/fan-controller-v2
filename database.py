@@ -2,7 +2,7 @@ import os
 import sqlite3
 import time
 
-from config import DATABASE
+from config import DATABASE, TAPO_P110_IP
 
 
 def get_db():
@@ -61,6 +61,28 @@ def init_database():
             duration_seconds INTEGER,
             final_state TEXT,
             failure_reason TEXT
+        )
+    """)
+
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS device_settings (
+            id INTEGER PRIMARY KEY CHECK(id = 1),
+            tapo_p110_ip TEXT NOT NULL
+        )
+    """)
+
+    db.execute("""
+        INSERT OR IGNORE INTO device_settings (id, tapo_p110_ip)
+        VALUES (1, ?)
+    """, (TAPO_P110_IP,))
+
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS tapo_energy_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp REAL NOT NULL,
+            current_power_w REAL,
+            today_energy_kwh REAL,
+            month_energy_kwh REAL
         )
     """)
 
@@ -233,4 +255,79 @@ def get_prints(limit=50):
     """, (limit,)).fetchall()
     db.close()
 
+    return [dict(row) for row in rows]
+
+
+def get_print_summary():
+    db = get_db()
+    row = db.execute("""
+        SELECT
+            COUNT(*) AS total_jobs,
+            SUM(CASE WHEN UPPER(COALESCE(final_state, '')) IN ('FINISH', 'FINISHED') THEN 1 ELSE 0 END) AS successful_jobs,
+            SUM(CASE WHEN UPPER(COALESCE(final_state, '')) IN ('FAILED', 'ERROR', 'CANCELLED') THEN 1 ELSE 0 END) AS failed_jobs,
+            SUM(CASE WHEN finished_at IS NULL THEN 1 ELSE 0 END) AS active_jobs,
+            AVG(CASE WHEN finished_at IS NOT NULL THEN duration_seconds END) AS average_duration_seconds
+        FROM prints
+    """).fetchone()
+    db.close()
+
+    result = dict(row)
+    result = {key: (value if value is not None else 0) for key, value in result.items()}
+    finished_jobs = result["successful_jobs"] + result["failed_jobs"]
+    result["success_rate"] = (
+        round(100 * result["successful_jobs"] / finished_jobs, 1)
+        if finished_jobs else None
+    )
+    result["average_duration_seconds"] = (
+        round(result["average_duration_seconds"])
+        if result["average_duration_seconds"] else None
+    )
+    return result
+
+
+def get_tapo_p110_ip(default=TAPO_P110_IP):
+    db = get_db()
+    row = db.execute(
+        "SELECT tapo_p110_ip FROM device_settings WHERE id = 1"
+    ).fetchone()
+    db.close()
+    return row["tapo_p110_ip"] if row else default
+
+
+def set_tapo_p110_ip(ip_address):
+    db = get_db()
+    db.execute("""
+        INSERT INTO device_settings (id, tapo_p110_ip)
+        VALUES (1, ?)
+        ON CONFLICT(id) DO UPDATE SET tapo_p110_ip = excluded.tapo_p110_ip
+    """, (ip_address,))
+    db.commit()
+    db.close()
+
+
+def add_tapo_energy_sample(current_power_w, today_energy_kwh, month_energy_kwh):
+    db = get_db()
+    db.execute("""
+        INSERT INTO tapo_energy_history
+        (timestamp, current_power_w, today_energy_kwh, month_energy_kwh)
+        VALUES (?, ?, ?, ?)
+    """, (time.time(), current_power_w, today_energy_kwh, month_energy_kwh))
+    db.execute(
+        "DELETE FROM tapo_energy_history WHERE timestamp < ?",
+        (time.time() - 30 * 24 * 3600,)
+    )
+    db.commit()
+    db.close()
+
+
+def get_tapo_energy_history(seconds=24 * 3600):
+    seconds = max(60, min(int(seconds), 30 * 24 * 3600))
+    db = get_db()
+    rows = db.execute("""
+        SELECT timestamp, current_power_w, today_energy_kwh, month_energy_kwh
+        FROM tapo_energy_history
+        WHERE timestamp >= ?
+        ORDER BY timestamp ASC
+    """, (time.time() - seconds,)).fetchall()
+    db.close()
     return [dict(row) for row in rows]

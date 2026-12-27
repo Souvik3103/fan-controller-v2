@@ -1,3 +1,5 @@
+#!/usr/bin/env python3
+
 import json
 import ssl
 import threading
@@ -10,9 +12,8 @@ from config import (
     BAMBU_MQTT_PORT,
     BAMBU_USER_ID,
     BAMBU_ACCESS_TOKEN,
-    BAMBU_DEVICE_ID
+    BAMBU_DEVICE_ID,
 )
-
 
 STAGE_NAMES = {
     0: None,
@@ -83,7 +84,7 @@ STAGE_NAMES = {
     65: "Calibrating Nozzle Detection",
     66: "Purifying Chamber Air",
     77: "Preparing AMS",
-    255: None
+    255: None,
 }
 
 GCODE_STATES = {
@@ -95,8 +96,156 @@ GCODE_STATES = {
     "FAILED": "Print Failed",
     "SLICING": "Slicing",
     "INIT": "Initializing",
-    "OFFLINE": "Offline"
+    "OFFLINE": "Offline",
 }
+
+ORB_HOST = "127.0.0.1"
+ORB_PORT = 1883
+
+
+class InfoOrbsBridge:
+    def __init__(self):
+        self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="bambu-to-info-orbs")
+        self.setup_sent = False
+        self.last_values = {}
+        self.last_publish_ts = {}
+        self.client.on_connect = self._connected
+        self.client.connect_async(ORB_HOST, ORB_PORT, 60)
+        self.client.loop_start()
+
+    def _connected(self, client, userdata, flags, reason_code, properties=None):
+        self.setup_sent = False
+        self.last_values.clear()
+        self.last_publish_ts.clear()
+
+    def publish_if_changed(self, topic: str, payload: dict, min_interval: float = 1.0):
+        now = time.time()
+        serialized = json.dumps(payload, separators=(",", ":"))
+        prev = self.last_values.get(topic)
+        last_sent = self.last_publish_ts.get(topic, 0)
+
+        if prev != serialized and (now - last_sent) >= min_interval:
+            self.client.publish(topic, serialized, qos=0, retain=False)
+            self.last_values[topic] = serialized
+            self.last_publish_ts[topic] = now
+
+    @staticmethod
+    def get_state_bg(state: str):
+        s = (state or "").upper()
+        if s in ("OFFLINE", "FAILED"):
+            return "TFT_RED", "TFT_WHITE"
+        if s in ("RUNNING", "PRINTING"):
+            return "TFT_GREEN", "TFT_BLACK"
+        if s in ("PAUSE", "PAUSED"):
+            return "TFT_ORANGE", "TFT_BLACK"
+        if s in ("HEATING", "PREPARE", "INIT"):
+            return "TFT_DARKGREY", "TFT_CYAN"
+        return "TFT_DARKGREY", "TFT_WHITE"
+
+    def build_setup_json(self, state: str):
+        bg_state, text_state = self.get_state_bg(state)
+        bg_other, text_other = "TFT_BLACK", "TFT_CYAN"
+
+        return {
+            "orbs": [
+                {
+                    "orbid": 0,
+                    "topicsrc": "bambu/printer/progress",
+                    "orbdesc": "PROGRESS",
+                    "orbvalunit": "%",
+                    "xpostxt": 120,
+                    "ypostxt": 30,
+                    "xposval": 120,
+                    "yposval": 120,
+                    "orbsize": 18,
+                    "orb-bg": bg_other,
+                    "orb-textcol": text_other,
+                    "jsonfield": "progress",
+                },
+                {
+                    "orbid": 1,
+                    "topicsrc": "bambu/printer/nozzle",
+                    "orbdesc": "NOZZLE",
+                    "orbvalunit": "C",
+                    "xpostxt": 120,
+                    "ypostxt": 30,
+                    "xposval": 120,
+                    "yposval": 120,
+                    "orbsize": 18,
+                    "orb-bg": bg_other,
+                    "orb-textcol": text_other,
+                    "jsonfield": "temp",
+                },
+                {
+                    "orbid": 2,
+                    "topicsrc": "bambu/printer/state",
+                    "orbdesc": "STATE",
+                    "orbvalunit": "",
+                    "xpostxt": 120,
+                    "ypostxt": 30,
+                    "xposval": 120,
+                    "yposval": 120,
+                    "orbsize": 18,
+                    "orb-bg": bg_state,
+                    "orb-textcol": text_state,
+                    "jsonfield": "state",
+                },
+                {
+                    "orbid": 3,
+                    "topicsrc": "bambu/printer/printstatus",
+                    "orbdesc": "STATUS",
+                    "orbvalunit": "",
+                    "xpostxt": 120,
+                    "ypostxt": 30,
+                    "xposval": 120,
+                    "yposval": 120,
+                    "orbsize": 18,
+                    "orb-bg": bg_other,
+                    "orb-textcol": text_other,
+                    "jsonfield": "status",
+                },
+                {
+                    "orbid": 4,
+                    "topicsrc": "bambu/printer/bed",
+                    "orbdesc": "BED",
+                    "orbvalunit": "C",
+                    "xpostxt": 120,
+                    "ypostxt": 30,
+                    "xposval": 120,
+                    "yposval": 120,
+                    "orbsize": 18,
+                    "orb-bg": bg_other,
+                    "orb-textcol": text_other,
+                    "jsonfield": "temp",
+                },
+            ]
+        }
+
+    def send_setup_once(self, state: str):
+        if self.setup_sent:
+            return
+
+        setup = self.build_setup_json(state)
+        self.client.publish(
+            "info-orbs/setup/orbs",
+            json.dumps(setup, separators=(",", ":")),
+            qos=0,
+            retain=False,
+        )
+        self.setup_sent = True
+
+    def publish(self, state, progress, status, nozzle_temp, bed_temp):
+        self.send_setup_once(str(state).upper())
+
+        self.publish_if_changed("bambu/printer/state", {"state": str(state).upper()})
+        self.publish_if_changed("bambu/printer/progress", {"progress": int(progress or 0)})
+        self.publish_if_changed("bambu/printer/printstatus", {"status": str(status).upper()})
+        self.publish_if_changed("bambu/printer/nozzle", {"temp": int(nozzle_temp or 0)})
+        self.publish_if_changed("bambu/printer/bed", {"temp": int(bed_temp or 0)})
+
+    def close(self):
+        self.client.loop_stop()
+        self.client.disconnect()
 
 
 class BambuMonitor:
@@ -104,6 +253,7 @@ class BambuMonitor:
         self.lock = threading.Lock()
         self.client = None
         self.connected = False
+        self.bridge = InfoOrbsBridge()
 
         self.state = {
             "state": "UNKNOWN",
@@ -126,7 +276,7 @@ class BambuMonitor:
             "error_code": None,
             "print_speed": None,
             "print_type": None,
-            "last_update": None
+            "last_update": None,
         }
 
     def send_command(self, command, param=None):
@@ -136,7 +286,7 @@ class BambuMonitor:
         payload = {
             "print": {
                 "sequence_id": str(int(time.time())),
-                "command": command
+                "command": command,
             }
         }
 
@@ -145,16 +295,19 @@ class BambuMonitor:
 
         topic = f"device/{BAMBU_DEVICE_ID}/request"
 
-        result = self.client.publish(
-            topic,
-            json.dumps(payload),
-            qos=1
-        )
-
+        result = self.client.publish(topic, json.dumps(payload), qos=1)
         if result.rc != mqtt.MQTT_ERR_SUCCESS:
             raise RuntimeError(f"MQTT publish failed: {result.rc}")
 
         print("Bambu command sent:", command)
+
+    def request_status(self):
+        if not self.connected or self.client is None:
+            return
+        topic = f"device/{BAMBU_DEVICE_ID}/request"
+        self.client.publish(topic, json.dumps({
+            "pushing": {"sequence_id": "1", "command": "pushall"}
+        }), qos=1)
 
     def resume_print(self):
         self.send_command("resume")
@@ -179,14 +332,36 @@ class BambuMonitor:
             return None
 
     def calculate_activity(self):
-        state = self.state["state"]
-        stage_id = self.state["stage_id"]
+        state = self.state.get("state")
+        stage_id = self.state.get("stage_id")
         stage = STAGE_NAMES.get(stage_id)
 
         if stage:
             return stage
 
-        return GCODE_STATES.get(state, str(state).title())
+        return GCODE_STATES.get(state, str(state).title() if state else "Unknown")
+
+    def publish_to_orb(self):
+        try:
+            state = str(self.state.get("state") or "OFFLINE").upper()
+            progress = int(self.state.get("progress") or 0)
+            status = str(
+                self.state.get("activity")
+                or self.state.get("state_label")
+                or state
+            ).upper()
+            nozzle = self.state.get("nozzle_temperature") or 0
+            bed = self.state.get("bed_temperature") or 0
+
+            self.bridge.publish(
+                state=state,
+                progress=progress,
+                status=status,
+                nozzle_temp=nozzle,
+                bed_temp=bed,
+            )
+        except Exception as e:
+            print("Orb publish failed:", e)
 
     def parse_message(self, payload):
         try:
@@ -239,12 +414,14 @@ class BambuMonitor:
                 "nozzle_target_temper": "nozzle_target_temperature",
                 "bed_temper": "bed_temperature",
                 "bed_target_temper": "bed_target_temperature",
-                "chamber_temper": "chamber_temperature"
+                "chamber_temper": "chamber_temperature",
             }
 
             for source, target in mappings.items():
                 if source in report:
                     self.state[target] = self.number(report[source])
+            if "nozzle_temper" in report:
+                self.state["nozzle_updated"] = time.time()
 
             if "gcode_file" in report and report["gcode_file"]:
                 self.state["filename"] = report["gcode_file"]
@@ -265,8 +442,10 @@ class BambuMonitor:
                 )
 
             self.state["activity"] = self.calculate_activity()
-            self.state["stage"] = STAGE_NAMES.get(self.state["stage_id"])
+            self.state["stage"] = STAGE_NAMES.get(self.state.get("stage_id"))
             self.state["last_update"] = time.time()
+
+            self.publish_to_orb()
 
     def on_connect(self, client, userdata, flags, reason_code, properties):
         if reason_code == 0:
@@ -277,13 +456,15 @@ class BambuMonitor:
             client.subscribe(report_topic)
 
             request_topic = f"device/{BAMBU_DEVICE_ID}/request"
-            payload = json.dumps({
-                "pushing": {
-                    "sequence_id": "1",
-                    "command": "pushall"
-                }
-            })
-            client.publish(request_topic, payload)
+            client.publish(
+                request_topic,
+                json.dumps({
+                    "pushing": {
+                        "sequence_id": "1",
+                        "command": "pushall",
+                    }
+                }),
+            )
             print("Requested full Bambu status.")
         else:
             print("Bambu MQTT failed:", reason_code)
@@ -301,14 +482,11 @@ class BambuMonitor:
         while True:
             try:
                 self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
-
                 self.client.username_pw_set(
                     username=f"u_{BAMBU_USER_ID}",
-                    password=BAMBU_ACCESS_TOKEN
+                    password=BAMBU_ACCESS_TOKEN,
                 )
-
                 self.client.tls_set(cert_reqs=ssl.CERT_REQUIRED)
-
                 self.client.on_connect = self.on_connect
                 self.client.on_disconnect = self.on_disconnect
                 self.client.on_message = self.on_message
@@ -318,7 +496,7 @@ class BambuMonitor:
                 self.client.connect(
                     BAMBU_MQTT_HOST,
                     BAMBU_MQTT_PORT,
-                    keepalive=60
+                    keepalive=60,
                 )
 
                 self.client.loop_forever()
@@ -331,3 +509,16 @@ class BambuMonitor:
     def start(self):
         thread = threading.Thread(target=self.connect_loop, daemon=True)
         thread.start()
+        return thread
+
+
+if __name__ == "__main__":
+    monitor = BambuMonitor()
+    monitor.start()
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        print("Stopping Bambu monitor...")
+        if monitor.bridge:
+            monitor.bridge.close()

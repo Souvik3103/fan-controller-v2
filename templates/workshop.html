@@ -1,0 +1,71 @@
+<section class="panel workshop-panel" id="workshop" aria-labelledby="workshop-title">
+  <div class="panel-heading"><div><p class="eyebrow">Workshop tools</p><h2 id="workshop-title">Print operations</h2></div><span id="workshop-status" class="health-pill" role="status">Loading</span></div>
+  <p class="workshop-intro">Background recording, print costs, alerts and power automation.</p>
+  <p id="workshop-message" class="workshop-message" role="status" aria-live="polite"></p>
+  <div class="workshop-grid">
+    <article class="workshop-block">
+      <h3>Power automation</h3>
+      <p id="workshop-power-status">Checking power automation…</p>
+      <button class="button button-secondary" id="workshop-power-on" type="button">Power on &amp; wait</button>
+      <p>Automatic shutdown requires a completed print, fresh idle status and a cool nozzle.</p>
+    </article>
+    <article class="workshop-block">
+      <h3>Notifications</h3>
+      <p id="workshop-telegram-status">Checking Telegram…</p>
+      <button class="button button-secondary" id="workshop-test" type="button" disabled>Send test notification</button>
+      <p>Telegram credentials are configured in the controller’s .env file.</p>
+    </article>
+  </div>
+  <details class="workshop-details">
+    <summary>Automation settings</summary>
+    <form id="workshop-settings" class="workshop-form">
+      <label class="workshop-check"><input type="checkbox" name="auto_timelapse"> Record timelapses automatically</label>
+      <label>Capture interval (seconds)<input name="timelapse_interval" type="number" min="5" max="300" required></label>
+      <label class="workshop-check"><input type="checkbox" name="monitor_enabled"> Enable scene-change monitoring</label>
+      <label>Change threshold (0.05–0.95)<input name="watch_threshold" type="number" min="0.05" max="0.95" step="0.01" required></label>
+      <label>Consecutive checks<input name="watch_samples" type="number" min="2" max="20" required></label>
+      <label class="workshop-check"><input type="checkbox" name="auto_pause"> Pause after repeated detections</label>
+      <p class="workshop-note">Scene changes can be normal printing movement. Automatic pause is experimental and can produce false positives.</p>
+      <label class="workshop-check"><input type="checkbox" name="auto_shutdown"> Enable automatic power off after successful prints</label>
+      <label>Minimum cooldown (minutes)<input name="shutdown_minutes" type="number" min="1" max="240" required></label>
+      <label>Maximum nozzle temperature (°C)<input name="cool_nozzle" type="number" min="25" max="60" required></label>
+      <label class="workshop-check"><input type="checkbox" name="notifications"> Enable notifications</label>
+      <label>High power alert threshold (W)<input name="power_alert_watts" type="number" min="1" max="10000" required></label>
+      <label>Low power alert threshold (W, 0 disables)<input name="power_low_watts" type="number" min="0" max="10000" required></label>
+      <label>Electricity rate per kWh<input name="electricity_rate" type="number" min="0" max="10000" step="0.01" required></label>
+      <label>Currency<select name="currency"><option>INR</option><option>USD</option><option>EUR</option><option>GBP</option></select></label>
+      <button class="button button-primary" type="submit">Save settings</button>
+    </form>
+  </details>
+  <details class="workshop-details" open>
+    <summary>Timelapse &amp; anomaly gallery</summary>
+    <div class="workshop-toolbar"><p>Saved on the controller. Recordings finish when the print ends.</p><button class="button button-quiet" id="gallery-refresh" type="button">Refresh</button></div>
+    <div id="workshop-gallery" class="workshop-gallery"></div>
+  </details>
+  <details class="workshop-details">
+    <summary>Filament inventory &amp; print costs</summary>
+    <div class="workshop-grid">
+      <form id="spool-form" class="workshop-form"><h3>Add spool</h3>
+        <label>Spool name<input name="name" maxlength="100" required></label>
+        <label>Material<input name="material" placeholder="PLA" maxlength="40" required></label>
+        <label>Color<input name="color" type="color" value="#d4f36a"></label>
+        <label>Initial filament weight (g)<input name="grams" type="number" min="1" max="100000" step="0.1" required></label>
+        <label>Spool price in selected currency<input name="price" type="number" min="0" step="0.01" required></label>
+        <button class="button button-secondary" type="submit">Add spool</button>
+      </form>
+      <div><h3>Spools</h3><div id="spool-list"></div></div>
+    </div>
+    <form id="material-form" class="workshop-form">
+      <h3>Allocate filament to a print</h3>
+      <label>Print job<select id="material-job" required></select></label>
+      <label>Estimate from sliced G-code (.gcode)<input type="file" id="gcode-file" accept=".gcode"></label>
+      <button class="button button-quiet" id="gcode-estimate" type="button">Read filament estimates</button>
+      <p class="workshop-note">Map each slicer estimate to the correct spool. You can also enter grams manually.</p>
+      <div id="material-rows"></div>
+      <div class="workshop-toolbar"><button class="button button-quiet" id="material-add" type="button">Add spool row</button><button class="button button-secondary" type="submit">Save allocation</button></div>
+    </form>
+    <h3>Print costs</h3><div id="workshop-costs"></div>
+    <h3>Monthly spending</h3><div id="workshop-months"></div>
+    <p class="workshop-note">Electricity is integrated from P110 readings during tracked jobs. Missing readings and unallocated filament are excluded.</p>
+  </details>
+</section>

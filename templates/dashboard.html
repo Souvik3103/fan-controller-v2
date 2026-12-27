@@ -1,188 +1,167 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bambu A1 Dashboard</title>
-
-<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-
-<link rel="stylesheet" href="/static/style.css">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101214">
+<meta name="description" content="Live Bambu Lab A1 print and ventilation controls."><title>A1 Console · Workshop</title>
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script><script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<link rel="stylesheet" href="/static/console.css">
 </head>
-
 <body>
-
-<header>
-    <div>
-        <h1>Bambu A1</h1>
-        <div id="connection" class="connection offline">
-            <span class="status-dot"></span>
-            <span id="connection-text">OFFLINE</span>
-        </div>
-    </div>
-
-    <div>
-        <h2>Fan Control</h2>
-    </div>
+{% macro icon(path) -%}
+<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{ path }}"/></svg>
+{%- endmacro %}
+<header class="topbar">
+  <div class="bar-content">
+    <a class="brand" href="#overview" aria-label="Workshop console home">
+      {{ icon("M2 7 12 2l10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5") }}Workshop
+    </a>
+    <nav aria-label="Main navigation">
+      <a class="nav-link" href="#overview" aria-current="location">Overview</a>
+      <a class="nav-link" href="#controls">Controls</a>
+      <a class="nav-link" href="#camera-tools">Camera tools</a>
+      <a class="nav-link" href="#printer-power">Power</a>
+      <a class="nav-link" href="#thermal">Thermals</a>
+      <a class="nav-link" href="#settings">Settings</a>
+      <a class="nav-link" href="#activity">Activity</a>
+      <a class="nav-link" href="#workshop">Workshop tools</a>
+    </nav>
+    <div id="connection" class="connection" role="status"><span id="connection-text">Connecting</span></div>
+  </div>
 </header>
-
 <main>
-
-<section class="top-grid">
-
-<div class="card printer-card">
-    <div class="card-title">
-        <span>Printer</span>
-        <span id="printer-state">UNKNOWN</span>
+  <div class="page-intro" id="overview">
+    <h1>Bambu Lab A1</h1>
+    <div class="link-info">
+      <span class="signal">{{ icon("M2 8a16 16 0 0 1 20 0M5.5 12a10.5 10.5 0 0 1 13 0M9 16a5 5 0 0 1 6 0M12 20h.01") }}<span id="wifi">--</span></span>
+      <span id="data-freshness">Waiting for printer data</span>
     </div>
-
-    <div id="printer-activity" class="printer-activity">Unknown</div>
-
-    <div id="filename" class="filename">No print</div>
-
-    <div class="progress-container">
-        <div id="progress" class="progress"></div>
-    </div>
-
-    <div id="progress-text" class="progress-text">0%</div>
-
-    <div class="stats">
-        <div><span>Nozzle</span><strong id="nozzle">--</strong></div>
-        <div><span>Bed</span><strong id="bed">--</strong></div>
-        <div><span>Chamber</span><strong id="chamber">--</strong></div>
+  </div>
+  <div id="live-alert" class="live-alert" role="status" aria-live="polite" hidden></div>
+  <section class="top-grid" aria-label="Print monitor">
+    <article class="panel camera-panel" id="camera" aria-labelledby="camera-title">
+      <div class="panel-heading">
+        <h2 id="camera-title">{{ icon("M3 5h12v14H3zM15 10l6-4v12l-6-4") }}Camera</h2>
+        <span id="camera-status" class="health-pill" role="status">Connecting</span>
+      </div>
+      <div class="camera-view" id="camera-view">
+        <video id="printer-camera" autoplay muted playsinline aria-label="Live printer camera"></video>
+        <div class="camera-placeholder" id="camera-placeholder">Connecting to camera…</div>
+      </div>
+      <div class="camera-toolbar">
+        <button class="button" id="camera-snapshot" disabled>{{ icon("M2 7h5l2-3h6l2 3h5v13H2zM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0") }}Snapshot</button>
+        <button class="button" id="camera-fullscreen">{{ icon("M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6") }}Fullscreen</button>
+        <button class="button" id="camera-reconnect" aria-label="Reconnect camera" title="Reconnect camera">{{ icon("M20 4v6h-6M4 20v-6h6M5 9a8 8 0 0 1 15 1M4 14a8 8 0 0 0 15 1") }}</button>
+        <a class="button" href="{{ camera_url }}/" target="_blank" rel="noopener" aria-label="Open camera page" title="Open camera page">{{ icon("M14 3h7v7M21 3 10 14M10 5H4v15h15v-6") }}</a>
+      </div>
+    </article>
+    <article class="panel printer-card">
+      <div class="panel-heading">
+        <h2>{{ icon("M4 3h16v18H4zM4 8h16M9 8v3l3 3 3-3V8M8 17h8") }}Print status</h2>
+        <span id="printer-state" class="state-pill">Unknown</span>
+      </div>
+      <div class="print-summary">
+        <div class="job">
+          <strong id="printer-activity">Waiting for printer</strong>
+          <div id="filename">No print</div>
+        </div>
+        <strong id="progress-text">0%</strong>
+      </div>
+      <div class="progress-container" role="progressbar" aria-label="Print progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progress"></div></div>
+      <div class="stats">
         <div><span>Layer</span><strong id="layer">--</strong></div>
-        <div><span>Remaining</span><strong id="remaining">--</strong></div>
-        <div><span>Estimated Finish</span><strong id="finish-time">--</strong></div>
-        <div><span>Wi-Fi</span><strong id="wifi">--</strong></div>
-        <div><span>Speed</span><strong id="print-speed">--</strong></div>
-    </div>
-
-    <div class="printer-controls">
-        <button id="resume-button" class="green" onclick="resumePrint()">RESUME</button>
-        <button id="pause-button" class="blue" onclick="pausePrint()">PAUSE</button>
-        <button id="stop-button" class="red" onclick="stopPrint()">STOP</button>
-    </div>
-</div>
-
-<div class="card fan-card">
-    <div class="card-title">
-        <span>Ventilation</span>
-        <span id="fan-status">OFF</span>
-    </div>
-
-    <div id="fan-indicator" class="fan-indicator off">OFF</div>
-
-    <div class="control-mode">
-        <h3>Control Mode</h3>
-        <div class="mode-buttons">
-            <button class="mode-button" id="manual-mode" onclick="setMode('manual')">MANUAL</button>
-            <button class="mode-button" id="bambu-mode" onclick="setMode('bambu')">BAMBU AUTO</button>
+        <div><span>Time left</span><strong id="remaining">--</strong></div>
+        <div><span>Finish at</span><strong id="finish-time">--</strong></div>
+        <div><span>Speed level</span><strong id="print-speed">--</strong></div>
+      </div>
+      <div class="temperatures">
+        <div><span>{{ icon("M5 3h14v5H5zM7 8v5l4 4h2l4-4V8M12 20v1") }}Nozzle</span><strong id="nozzle">--</strong><small id="nozzle-target"></small></div>
+        <div><span>{{ icon("M3 17h18v3H3zM7 13c3-4-3-5 0-9M12 13c3-4-3-5 0-9M17 13c3-4-3-5 0-9") }}Bed</span><strong id="bed">--</strong><small id="bed-target"></small></div>
+        <div><span>{{ icon("M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0M12 9v9") }}Chamber</span><strong id="chamber">--</strong></div>
+      </div>
+      <div class="printer-controls">
+        <button id="pause-button" class="button button-primary" onclick="pausePrint()" disabled>{{ icon("M7 5h3v14H7zM14 5h3v14h-3z") }}Pause</button>
+        <button id="resume-button" class="button button-secondary" onclick="resumePrint()" disabled>{{ icon("M6 4v16l13-8z") }}Resume</button>
+        <button id="stop-button" class="button button-danger" onclick="stopPrint()" disabled>{{ icon("M5 5h14v14H5z") }}Stop</button>
+      </div>
+    </article>
+  </section>
+  <section class="split-grid" id="controls" aria-label="Printer controls">
+    <article class="panel fan-card">
+      <div class="panel-heading">
+        <h2>{{ icon("M3 8h12a3 3 0 1 0-3-3M2 12h17a2 2 0 1 0-2-2M4 16h10a3 3 0 1 1-3 3") }}Ventilation</h2>
+        <span id="fan-indicator" class="fan-indicator"><span id="fan-status">--</span></span>
+      </div>
+      <div class="group-heading"><h3>Control mode</h3><span id="fan-mode" class="mode-label">--</span></div>
+      <div class="mode-buttons">
+        <button class="button mode-button" id="manual-mode" onclick="setMode('manual')">Manual</button>
+        <button class="button mode-button" id="bambu-mode" onclick="setMode('bambu')">Bambu Auto</button>
+      </div>
+      <div class="fan-actions"><button class="button button-primary" onclick="fanOn()">Turn fan on</button><button class="button" onclick="fanOff()">Turn fan off</button></div>
+      <div class="timer-box">
+        <div class="group-heading"><div><h3>Fan timer</h3><p>Switch off when the timer ends.</p></div><strong id="timer-display">00:00:00</strong></div>
+        <div class="timer-inputs">
+          <label>Hours<input id="hours" type="number" min="0" max="8" value="0"></label>
+          <label>Minutes<input id="minutes" type="number" min="0" max="59" value="30"></label>
+          <label>Seconds<input id="seconds" type="number" min="0" max="59" value="0"></label>
         </div>
-    </div>
-
-    <div class="mode">Mode: <strong id="fan-mode">MANUAL</strong></div>
-
-    <div class="buttons">
-        <button class="green" onclick="fanOn()">ON</button>
-        <button class="red" onclick="fanOff()">OFF</button>
-    </div>
-
-    <hr>
-
-    <h3>Custom Timer</h3>
-
-    <div class="timer-inputs">
-        <input id="hours" type="number" min="0" max="8" value="0">
-        <input id="minutes" type="number" min="0" max="59" value="30">
-        <input id="seconds" type="number" min="0" max="59" value="0">
-    </div>
-
-    <div class="timer-labels">
-        <span>Hours</span><span>Minutes</span><span>Seconds</span>
-    </div>
-
-    <button class="blue full" onclick="startTimer()">START TIMER</button>
-    <button class="gray full" onclick="cancelTimer()">CANCEL TIMER</button>
-
-    <div id="timer-display" class="timer-display">00:00:00</div>
-</div>
-
-</section>
-
-<section class="card">
-    <div class="card-title">
-        <span>Temperature</span>
-        <div class="range-buttons">
-            <button onclick="setTemperatureRange('15m')">15m</button>
-            <button class="active" onclick="setTemperatureRange('1h')">1h</button>
-            <button onclick="setTemperatureRange('6h')">6h</button>
-            <button onclick="setTemperatureRange('24h')">24h</button>
+        <div class="timer-actions"><button class="button button-secondary" onclick="startTimer()">Start timer</button><button class="button" onclick="cancelTimer()">Cancel</button></div>
+        <div class="timer-presets" aria-label="Quick fan timers"><span>Quick timers</span><button class="button" onclick="startFanPreset(15)">15 min</button><button class="button" onclick="startFanPreset(30)">30 min</button><button class="button" onclick="startFanPreset(60)">1 hour</button></div>
+      </div>
+    </article>
+    {% include "led.html" %}
+  </section>
+  <section class="panel" id="camera-tools">
+      <div class="panel-heading"><h2>Camera tools</h2><a href="#camera">Back to camera ↑</a></div>
+      <div class="camera-tools">
+        <div class="camera-tool">
+          <div class="group-heading"><h3>Case light</h3><span id="camera-light-status" class="mode-label">Checking</span></div>
+          <button class="button button-secondary full" id="camera-light-toggle" disabled>Light off</button>
+          <p id="camera-light-help">Configure a GPIO to control the case light.</p>
         </div>
+        <div class="camera-tool">
+          <div class="group-heading"><h3>Timelapse</h3><span id="timelapse-count" class="mode-label">0 frames</span></div>
+          <label class="camera-field">Capture interval
+            <select id="timelapse-interval"><option value="5">5 seconds</option><option value="15" selected>15 seconds</option><option value="30">30 seconds</option><option value="60">60 seconds</option></select>
+          </label>
+          <div class="camera-actions"><button class="button button-primary" id="timelapse-start" disabled>Start</button><button class="button button-quiet" id="timelapse-stop" disabled>Stop</button></div>
+          <div class="camera-actions"><button class="button button-secondary full" id="timelapse-export" disabled>Download video</button><button class="button button-quiet" id="timelapse-clear" disabled>Clear</button></div>
+          <p id="timelapse-message" role="status">Runs in this browser while the tab stays open. Up to 600 frames.</p>
+        </div>
+        <div class="camera-tool">
+          <div class="group-heading"><h3>Spaghetti watch</h3><span id="watch-status" class="mode-label">Off</span></div>
+          <label class="camera-field">Sensitivity
+            <select id="watch-sensitivity"><option value="0.30">Low</option><option value="0.18" selected>Medium</option><option value="0.10">High</option></select>
+          </label>
+          <div class="camera-actions"><button class="button button-secondary" id="watch-start" disabled>Set baseline &amp; watch</button><button class="button button-quiet" id="watch-stop" disabled>Stop</button></div>
+          <p id="watch-message" role="status">Experimental scene-change alerts. Set a baseline with the bed visible. Movement can cause false alarms.</p>
+        </div>
+      </div>
+  </section>
+  <section class="panel tapo-panel" id="printer-power">
+    <div class="panel-heading"><div><p class="eyebrow">Smart outlet · Energy meter</p><h2>Printer power</h2></div><span id="tapo-status" class="health-pill">Connecting…</span></div>
+    <div class="tapo-overview">
+      <div class="tapo-metrics">
+        <div class="tapo-power-readout"><span>Outlet</span><strong id="tapo-on-state">--</strong><small id="tapo-device-name">Tapo P110</small></div>
+        <div class="tapo-metric"><span>Current draw</span><strong id="tapo-current-power">--</strong></div>
+        <div class="tapo-metric"><span>Today</span><strong id="tapo-today-energy">--</strong></div>
+        <div class="tapo-metric"><span>This month</span><strong id="tapo-month-energy">--</strong></div>
+      </div>
+      <div class="tapo-actions"><button class="button button-primary" onclick="setTapoPower(true)">Turn printer on</button><button class="button button-danger" onclick="setTapoPower(false)">Cut printer power</button><p id="tapo-last-update" class="tapo-last-update">Energy readings update every 15 seconds.</p></div>
     </div>
-    <div class="chart-container">
-        <canvas id="temperature-chart"></canvas>
-    </div>
-</section>
-
-<section class="split-grid">
-
-<div class="card">
-    <div class="card-title"><span>Bambu Automation</span></div>
-
-    <label class="setting">
-        <input id="automation-enabled" type="checkbox">
-        Enable automation
-    </label>
-
-    <label class="setting">
-        <input id="fan-printing" type="checkbox">
-        Fan while printing
-    </label>
-
-    <label class="setting">
-        <input id="fan-error" type="checkbox">
-        Fan on printer error
-    </label>
-
-    <label class="setting">
-        Cooldown after print
-        <input id="cooldown" type="number" min="0" max="240" value="30">
-        minutes
-    </label>
-
-    <button class="blue full" onclick="saveSettings()">SAVE SETTINGS</button>
-</div>
-
-<div class="card">
-    <div class="card-title"><span>System</span><span id="system-health">--</span></div>
-
-    <div class="system-grid">
-        <div><span>CPU</span><strong id="cpu">--</strong></div>
-        <div><span>Memory</span><strong id="memory">--</strong></div>
-        <div><span>Disk</span><strong id="disk">--</strong></div>
-        <div><span>Pi Temp</span><strong id="pi-temp">--</strong></div>
-        <div><span>Uptime</span><strong id="uptime">--</strong></div>
-        <div><span>MQTT</span><strong id="mqtt-health">--</strong></div>
-    </div>
-</div>
-
-</section>
-
-<section class="card">
-    <div class="card-title"><span>Print History</span></div>
-    <div id="print-history" class="print-history">Loading...</div>
-</section>
-
-<section class="card events-card">
-    <div class="card-title">
-        <span>Latest Events</span>
-        <span>10</span>
-    </div>
-    <div id="events" class="events-scroll">Loading...</div>
-</section>
-
-</main>
-
-<script src="/static/dashboard.js"></script>
+    <div class="tapo-settings"><label for="tapo-ip">P110 IP address</label><div class="tapo-ip-entry"><input id="tapo-ip" type="text" inputmode="decimal" autocomplete="off" value="192.168.1.2" aria-describedby="tapo-ip-help"><button class="button button-secondary" onclick="saveTapoIp()">Save address</button></div><small id="tapo-ip-help">Saved on this controller. Use the P110's current local IPv4 address.</small><p id="tapo-error" class="tapo-error" role="status" aria-live="polite"></p></div>
+    <div class="energy-chart-heading"><h3>Power draw</h3><div class="tapo-range-buttons" aria-label="Energy history range"><button class="button active" onclick="setTapoRange('1h')">1h</button><button class="button" onclick="setTapoRange('6h')">6h</button><button class="button" onclick="setTapoRange('24h')">24h</button><button class="button" onclick="setTapoRange('7d')">7d</button></div></div>
+    <div class="tapo-chart-container"><canvas id="tapo-power-chart" role="img" aria-label="Tapo P110 power draw history"></canvas></div>
+  </section>
+  <section class="panel chart-panel" id="thermal"><div class="panel-heading"><div><p class="eyebrow">Temperature history</p><h2>Thermal profile</h2></div><div class="range-buttons" aria-label="Temperature chart range"><button class="button active" onclick="setTemperatureRange('15m')">15m</button><button class="button" onclick="setTemperatureRange('1h')">1h</button><button class="button" onclick="setTemperatureRange('6h')">6h</button><button class="button" onclick="setTemperatureRange('24h')">24h</button></div></div><div class="chart-legend"><span><i class="legend-nozzle"></i>Nozzle</span><span><i class="legend-bed"></i>Bed</span><span><i class="legend-chamber"></i>Chamber</span></div><div class="chart-container"><canvas id="temperature-chart" aria-label="Nozzle, bed and chamber temperatures over time" role="img"></canvas></div></section>
+  <section class="split-grid" id="settings">
+    <article class="panel settings-panel"><div class="panel-heading"><div><p class="eyebrow">Print-linked behavior</p><h2>Automation</h2></div></div>
+      <label class="setting"><span><strong>Enable automation</strong><small>Let printer state control ventilation</small></span><input id="automation-enabled" type="checkbox"></label><label class="setting"><span><strong>Fan while printing</strong><small>Run exhaust during an active print</small></span><input id="fan-printing" type="checkbox"></label><label class="setting"><span><strong>Fan on printer error</strong><small>Keep air moving if the A1 reports an error</small></span><input id="fan-error" type="checkbox"></label><label class="setting cooldown-setting"><span><strong>Cooldown after print</strong><small>Minutes to continue ventilation</small></span><span class="number-suffix"><input id="cooldown" type="number" min="0" max="240" value="30" aria-label="Cooldown minutes"><span>min</span></span></label><button class="button button-primary full" onclick="saveSettings()">Save automation</button>
+    </article>
+    <article class="panel system-panel"><div class="panel-heading"><div><p class="eyebrow">Host diagnostics</p><h2>System health</h2></div><span id="system-health" class="health-pill">--</span></div><div class="system-grid"><div><span>CPU</span><strong id="cpu">--</strong></div><div><span>Memory</span><strong id="memory">--</strong></div><div><span>Disk</span><strong id="disk">--</strong></div><div><span>Board temp</span><strong id="pi-temp">--</strong></div><div><span>Uptime</span><strong id="uptime">--</strong></div><div><span>Printer link</span><strong id="mqtt-health">--</strong></div></div></article>
+  </section>
+  <section class="split-grid activity-grid" id="activity"><article class="panel"><div class="panel-heading"><div><p class="eyebrow">Completed jobs</p><h2>Print history</h2></div></div><div class="print-summary-grid"><div><span>Total jobs</span><strong id="print-total">--</strong></div><div><span>Success rate</span><strong id="print-success-rate">--</strong></div><div><span>Avg. runtime</span><strong id="print-average-duration">--</strong></div></div><div id="print-history" class="print-history">Loading…</div></article><article class="panel"><div class="panel-heading"><div><p class="eyebrow">Machine log</p><h2>Latest events</h2></div><span class="count-pill">10 recent</span></div><div id="events" class="events-scroll">Loading…</div></article></section>
+  {% include "workshop.html" %}
+  <footer><span>Workshop · A1 console</span><span>Live status updates automatically</span></footer>
+</main><script src="/static/dashboard.js?v=2"></script><script src="/static/camera.js"></script><script src="/static/led.js"></script><script src="/static/workshop.js"></script>
 </body>
 </html>

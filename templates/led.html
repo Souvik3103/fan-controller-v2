@@ -1,0 +1,37 @@
+<section class="panel led-panel" id="lighting" aria-labelledby="led-title">
+  <div class="panel-heading">
+    <h2 id="led-title">{{ icon("M9 17v-2a7 7 0 1 1 6 0v2zM9 20h6M11 23h2") }}LED lighting</h2>
+    <span id="led-connection" class="health-pill" role="status">Checking SPI</span>
+  </div>
+  <div class="led-layout">
+    <div class="led-readout">
+      <span id="led-swatch" class="led-swatch" aria-hidden="true"></span>
+      <div><strong id="led-color">Output unavailable</strong><small id="led-printer-state">Printer state unknown</small>
+        <small id="led-effective">Effective brightness unavailable</small></div>
+    </div>
+    <div class="led-controls">
+      <label class="setting"><span><strong>LED power</strong><small>Manual power takes over from the night schedule</small></span><input id="led-power" type="checkbox"></label>
+      <label class="setting"><span><strong>Automatic mode</strong><small>Follow printer state</small></span><input id="led-auto" type="checkbox"></label>
+      <label class="led-field" for="led-brightness"><span>Brightness <strong id="led-brightness-value">100%</strong></span>
+        <input id="led-brightness" type="range" min="0" max="100" step="1" value="100"></label>
+      <label class="led-field" for="led-rgb"><span>Manual colour</span><input id="led-rgb" type="color" value="#ffffff" disabled></label>
+      <button id="led-reset" class="button button-quiet" type="button" disabled>Reset failed state</button>
+    </div>
+  </div>
+  <form id="night-settings" class="night-settings">
+    <label class="setting"><span><strong>Night lighting</strong><small>Start one hour before sunset when the printer is powered on</small></span><input id="night-enabled" type="checkbox"></label>
+    <p id="night-status" class="led-help" role="status">Checking night schedule…</p>
+    <details>
+    <summary>Location and time zone</summary>
+    <div class="night-fields">
+      <label>Latitude<input id="night-latitude" type="number" min="-90" max="90" step="any" required></label>
+      <label>Longitude<input id="night-longitude" type="number" min="-180" max="180" step="any" required></label>
+      <label>Time zone<input id="night-timezone" type="text" maxlength="100" placeholder="Asia/Kolkata" required></label>
+    </div>
+    <p class="led-help">The default location is Kolkata. Set your printer’s coordinates and time zone for local sunset times.</p>
+    </details>
+    <button class="button button-secondary" type="submit">Save night schedule</button>
+  </form>
+  <p id="led-help" class="led-help" role="status">SPI readiness indicates the controller can open the bus. The strip has no connection feedback.</p>
+  <p id="led-message" class="led-message" role="status" aria-live="polite"></p>
+</section>

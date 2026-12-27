@@ -1,2 +1,9 @@
-data/fan.db
+data/
 .env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.py[cod]
+*.swp
+.lgd-*

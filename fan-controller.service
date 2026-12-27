@@ -7,14 +7,14 @@ Wants=network-online.target
 Type=simple
 User=souvikroy
 Group=souvikroy
-WorkingDirectory=/home/souvikroy/fan-controller
+WorkingDirectory=/home/souvikroy/fan-controller-v2
 Environment="PYTHONUNBUFFERED=1"
-ExecStart=/home/souvikroy/fan-controller/.venv/bin/python /home/souvikroy/fan-controller/app.py
+ExecStart=/home/souvikroy/fan-controller-v2/.venv/bin/python /home/souvikroy/fan-controller-v2/app.py
 Restart=always
 RestartSec=5
 
 # GPIO access
-SupplementaryGroups=gpio
+SupplementaryGroups=gpio spi
 
 [Install]
 WantedBy=multi-user.target
