@@ -1,71 +1,196 @@
-<section class="panel workshop-panel" id="workshop" aria-labelledby="workshop-title">
-  <div class="panel-heading"><div><p class="eyebrow">Workshop tools</p><h2 id="workshop-title">Print operations</h2></div><span id="workshop-status" class="health-pill" role="status">Loading</span></div>
-  <p class="workshop-intro">Background recording, print costs, alerts and power automation.</p>
-  <p id="workshop-message" class="workshop-message" role="status" aria-live="polite"></p>
-  <div class="workshop-grid">
-    <article class="workshop-block">
-      <h3>Power automation</h3>
-      <p id="workshop-power-status">Checking power automation…</p>
-      <button class="button button-secondary" id="workshop-power-on" type="button">Power on &amp; wait</button>
-      <p>Automatic shutdown requires a completed print, fresh idle status and a cool nozzle.</p>
+<section class="view" id="view-workshop" data-view="workshop" aria-labelledby="workshop-title" hidden>
+  <header class="view-header">
+    <div><p class="eyebrow">Workshop tools</p><h1 id="workshop-title" tabindex="-1">Print operations</h1><p class="view-sub">Background recording, print costs, maintenance and automation.</p></div>
+  </header>
+
+  <div class="ops-grid">
+    <article class="ops-card">
+      <span class="ops-icon">{{ icon("M15 10l5-3v10l-5-3M3 6.5A1.5 1.5 0 0 1 4.5 5h9A1.5 1.5 0 0 1 15 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 3 17.5z") }}</span>
+      <div class="ops-copy"><h3>Recorder</h3><p>Server-side timelapse &amp; scene watch</p></div>
+      <span id="workshop-status" class="health-pill" role="status">Loading</span>
     </article>
-    <article class="workshop-block">
-      <h3>Notifications</h3>
-      <p id="workshop-telegram-status">Checking Telegram…</p>
-      <button class="button button-secondary" id="workshop-test" type="button" disabled>Send test notification</button>
-      <p>Telegram credentials are configured in the controller’s .env file.</p>
+    <article class="ops-card">
+      <span class="ops-icon">{{ icon("M12 3v9M6.3 7.4a8 8 0 1 0 11.4 0") }}</span>
+      <div class="ops-copy"><h3>Power automation</h3><p id="workshop-power-status">Checking power automation…</p></div>
+      <button class="button button-soft" id="workshop-power-on" type="button">Power on &amp; wait</button>
+    </article>
+    <article class="ops-card">
+      <span class="ops-icon">{{ icon("M21 4 3 11l7 2.5L12.5 21zM10 13.5 21 4") }}</span>
+      <div class="ops-copy"><h3>Notifications</h3><p id="workshop-telegram-status">Checking Telegram…</p></div>
+      <button class="button button-soft" id="workshop-test" type="button" disabled>Send test</button>
     </article>
   </div>
-  <details class="workshop-details">
-    <summary>Automation settings</summary>
-    <form id="workshop-settings" class="workshop-form">
-      <label class="workshop-check"><input type="checkbox" name="auto_timelapse"> Record timelapses automatically</label>
-      <label>Capture interval (seconds)<input name="timelapse_interval" type="number" min="5" max="300" required></label>
-      <label class="workshop-check"><input type="checkbox" name="monitor_enabled"> Enable scene-change monitoring</label>
-      <label>Change threshold (0.05–0.95)<input name="watch_threshold" type="number" min="0.05" max="0.95" step="0.01" required></label>
-      <label>Consecutive checks<input name="watch_samples" type="number" min="2" max="20" required></label>
-      <label class="workshop-check"><input type="checkbox" name="auto_pause"> Pause after repeated detections</label>
-      <p class="workshop-note">Scene changes can be normal printing movement. Automatic pause is experimental and can produce false positives.</p>
-      <label class="workshop-check"><input type="checkbox" name="auto_shutdown"> Enable automatic power off after successful prints</label>
-      <label>Minimum cooldown (minutes)<input name="shutdown_minutes" type="number" min="1" max="240" required></label>
-      <label>Maximum nozzle temperature (°C)<input name="cool_nozzle" type="number" min="25" max="60" required></label>
-      <label class="workshop-check"><input type="checkbox" name="notifications"> Enable notifications</label>
-      <label>High power alert threshold (W)<input name="power_alert_watts" type="number" min="1" max="10000" required></label>
-      <label>Low power alert threshold (W, 0 disables)<input name="power_low_watts" type="number" min="0" max="10000" required></label>
-      <label>Electricity rate per kWh<input name="electricity_rate" type="number" min="0" max="10000" step="0.01" required></label>
-      <label>Currency<select name="currency"><option>INR</option><option>USD</option><option>EUR</option><option>GBP</option></select></label>
-      <button class="button button-primary" type="submit">Save settings</button>
-    </form>
-  </details>
-  <details class="workshop-details" open>
-    <summary>Timelapse &amp; anomaly gallery</summary>
-    <div class="workshop-toolbar"><p>Saved on the controller. Recordings finish when the print ends.</p><button class="button button-quiet" id="gallery-refresh" type="button">Refresh</button></div>
-    <div id="workshop-gallery" class="workshop-gallery"></div>
-  </details>
-  <details class="workshop-details">
-    <summary>Filament inventory &amp; print costs</summary>
-    <div class="workshop-grid">
-      <form id="spool-form" class="workshop-form"><h3>Add spool</h3>
-        <label>Spool name<input name="name" maxlength="100" required></label>
-        <label>Material<input name="material" placeholder="PLA" maxlength="40" required></label>
-        <label>Color<input name="color" type="color" value="#d4f36a"></label>
-        <label>Initial filament weight (g)<input name="grams" type="number" min="1" max="100000" step="0.1" required></label>
-        <label>Spool price in selected currency<input name="price" type="number" min="0" step="0.01" required></label>
-        <button class="button button-secondary" type="submit">Add spool</button>
-      </form>
-      <div><h3>Spools</h3><div id="spool-list"></div></div>
+
+  <div class="tabs" role="tablist" aria-label="Workshop sections" data-tabs="workshop">
+    <button class="tab" role="tab" id="tab-btn-gallery" aria-controls="tab-gallery" aria-selected="true" data-tab="gallery" type="button">Gallery<span class="count" id="count-gallery" hidden></span></button>
+    <button class="tab" role="tab" id="tab-btn-filament" aria-controls="tab-filament" aria-selected="false" tabindex="-1" data-tab="filament" type="button">Filament &amp; costs</button>
+    <button class="tab" role="tab" id="tab-btn-maintenance" aria-controls="tab-maintenance" aria-selected="false" tabindex="-1" data-tab="maintenance" type="button">Maintenance<span class="count warn" id="count-maintenance" hidden></span></button>
+    <button class="tab" role="tab" id="tab-btn-analytics" aria-controls="tab-analytics" aria-selected="false" tabindex="-1" data-tab="analytics" type="button">Analytics</button>
+    <button class="tab" role="tab" id="tab-btn-automation" aria-controls="tab-automation" aria-selected="false" tabindex="-1" data-tab="automation" type="button">Automation</button>
+  </div>
+
+  <!-- Gallery -->
+  <div class="tab-panel" role="tabpanel" id="tab-gallery" aria-labelledby="tab-btn-gallery" data-panel="gallery">
+    <div class="toolbar">
+      <div class="chip-row" role="group" aria-label="Filter media">
+        <button class="chip active" type="button" data-action="gallery-filter" data-kind="all" aria-pressed="true">All</button>
+        <button class="chip" type="button" data-action="gallery-filter" data-kind="timelapse" aria-pressed="false">Timelapses</button>
+        <button class="chip" type="button" data-action="gallery-filter" data-kind="anomaly" aria-pressed="false">Anomalies</button>
+      </div>
+      <div class="toolbar-actions">
+        <button class="button button-ghost" id="gallery-refresh" type="button">{{ icon("M20 4v6h-6M4 20v-6h6M5 9a8 8 0 0 1 15 1M4 14a8 8 0 0 0 15 1") }}Refresh</button>
+        <button class="button button-ghost" id="media-prune" type="button">{{ icon("M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3") }}Prune old media</button>
+      </div>
     </div>
-    <form id="material-form" class="workshop-form">
-      <h3>Allocate filament to a print</h3>
-      <label>Print job<select id="material-job" required></select></label>
-      <label>Estimate from sliced G-code (.gcode)<input type="file" id="gcode-file" accept=".gcode"></label>
-      <button class="button button-quiet" id="gcode-estimate" type="button">Read filament estimates</button>
-      <p class="workshop-note">Map each slicer estimate to the correct spool. You can also enter grams manually.</p>
-      <div id="material-rows"></div>
-      <div class="workshop-toolbar"><button class="button button-quiet" id="material-add" type="button">Add spool row</button><button class="button button-secondary" type="submit">Save allocation</button></div>
+    <p class="hint">Saved on the controller. Recordings finish when the print ends. Open an item to play or inspect it.</p>
+    <div id="workshop-gallery" class="gallery"></div>
+  </div>
+
+  <!-- Filament & costs -->
+  <div class="tab-panel" role="tabpanel" id="tab-filament" aria-labelledby="tab-btn-filament" data-panel="filament" hidden>
+    <div class="two-col">
+      <article class="panel" aria-labelledby="spools-title">
+        <div class="panel-heading"><div><p class="eyebrow">Inventory</p><h2 id="spools-title">Spools</h2></div>
+          <button class="button button-ghost" id="ams-sync" type="button">Sync AMS slots</button></div>
+        <div id="spool-list" class="spool-list"></div>
+        <p id="ams-sync-result" class="hint" role="status"></p>
+        <details class="disclosure">
+          <summary>Add a spool</summary>
+          <form id="spool-form" class="form-grid disclosure-body">
+            <label class="field"><span>Spool name</span><input name="name" maxlength="100" required></label>
+            <label class="field"><span>Material</span><input name="material" placeholder="PLA" maxlength="40" required></label>
+            <label class="field"><span>Initial weight (g)</span><input name="grams" type="number" inputmode="decimal" min="1" max="100000" step="0.1" required></label>
+            <label class="field"><span>Price (selected currency)</span><input name="price" type="number" inputmode="decimal" min="0" step="0.01" required></label>
+            <label class="field"><span>Colour</span><input name="color" type="color" value="#d4f36a"></label>
+            <div class="form-actions"><button class="button button-primary" type="submit">Add spool</button></div>
+          </form>
+        </details>
+      </article>
+
+      <article class="panel" aria-labelledby="allocate-title">
+        <div class="panel-heading"><div><p class="eyebrow">Per print</p><h2 id="allocate-title">Allocate filament</h2></div></div>
+        <form id="material-form" class="form-stack">
+          <label class="field"><span>Print job</span><select id="material-job" required></select></label>
+          <div class="field"><span>Estimate from sliced G-code</span>
+            <div class="input-action"><input type="file" id="gcode-file" accept=".gcode" aria-label="Sliced G-code file"><button class="button button-ghost" id="gcode-estimate" type="button">Read estimates</button></div>
+          </div>
+          <p class="hint">Map each slicer estimate to the correct spool, or enter grams manually.</p>
+          <div id="material-rows" class="material-rows"></div>
+          <div class="button-row"><button class="button button-ghost" id="material-add" type="button">Add spool row</button><button class="button button-primary" type="submit">Save allocation</button></div>
+        </form>
+      </article>
+    </div>
+
+    <article class="panel" aria-labelledby="costs-title">
+      <div class="panel-heading"><div><p class="eyebrow">Electricity + filament</p><h2 id="costs-title">Print costs</h2></div></div>
+      <div id="workshop-costs" class="table-wrap"></div>
+      <p class="hint">Electricity is integrated from P110 readings during tracked jobs. Missing readings and unallocated filament are excluded.</p>
+    </article>
+
+    <article class="panel" aria-labelledby="months-title">
+      <div class="panel-heading"><div><p class="eyebrow">Last 24 months</p><h2 id="months-title">Monthly spending</h2></div></div>
+      <div id="workshop-months" class="bars-h"></div>
+    </article>
+  </div>
+
+  <!-- Maintenance -->
+  <div class="tab-panel" role="tabpanel" id="tab-maintenance" aria-labelledby="tab-btn-maintenance" data-panel="maintenance" hidden>
+    <p class="hint">Reminders count completed print hours since you last marked an item done. Intervals are editable.</p>
+    <div id="maintenance-list" class="maintenance-grid"></div>
+  </div>
+
+  <!-- Analytics -->
+  <div class="tab-panel" role="tabpanel" id="tab-analytics" aria-labelledby="tab-btn-analytics" data-panel="analytics" hidden>
+    <div class="tile-row four" id="analytics-totals"></div>
+    <div class="two-col">
+      <article class="panel" aria-labelledby="daily-title">
+        <div class="panel-heading"><div><p class="eyebrow">Last 30 days</p><h2 id="daily-title">Daily usage</h2></div></div>
+        <div id="analytics-daily"></div>
+      </article>
+      <div class="stack">
+        <article class="panel" aria-labelledby="fail-title">
+          <div class="panel-heading"><h2 id="fail-title">Failure breakdown</h2></div>
+          <div id="analytics-failures" class="bars-h"></div>
+        </article>
+        <article class="panel" aria-labelledby="longest-title">
+          <div class="panel-heading"><h2 id="longest-title">Longest prints</h2></div>
+          <div id="analytics-longest" class="bars-h"></div>
+        </article>
+      </div>
+    </div>
+  </div>
+
+  <!-- Automation settings -->
+  <div class="tab-panel" role="tabpanel" id="tab-automation" aria-labelledby="tab-btn-automation" data-panel="automation" hidden>
+    <form id="workshop-settings" class="settings-form">
+      <div class="two-col">
+        <fieldset class="panel settings-group">
+          <legend>Recording &amp; scene watch</legend>
+          <label class="setting"><span><strong>Record timelapses automatically</strong><small>Starts when a print runs, saved when it ends</small></span><input type="checkbox" name="auto_timelapse"></label>
+          <label class="field"><span>Capture interval (seconds)</span><input name="timelapse_interval" type="number" inputmode="numeric" min="5" max="300" required></label>
+          <label class="setting"><span><strong>Scene-change monitoring</strong><small>Experimental. Can flag normal movement</small></span><input type="checkbox" name="monitor_enabled"></label>
+          <div class="form-grid">
+            <label class="field"><span>Change threshold (0.05–0.95)</span><input name="watch_threshold" type="number" inputmode="decimal" min="0.05" max="0.95" step="0.01" required></label>
+            <label class="field"><span>Consecutive checks</span><input name="watch_samples" type="number" inputmode="numeric" min="2" max="20" required></label>
+          </div>
+          <label class="setting"><span><strong>Pause after repeated detections</strong><small>Experimental and can pause on false positives</small></span><input type="checkbox" name="auto_pause"></label>
+        </fieldset>
+
+        <fieldset class="panel settings-group">
+          <legend>Power automation</legend>
+          <label class="setting"><span><strong>Power off after successful prints</strong><small>Needs fresh idle state and a cool nozzle</small></span><input type="checkbox" name="auto_shutdown"></label>
+          <div class="form-grid">
+            <label class="field"><span>Minimum cooldown (min)</span><input name="shutdown_minutes" type="number" inputmode="numeric" min="1" max="240" required></label>
+            <label class="field"><span>Max nozzle temp (°C)</span><input name="cool_nozzle" type="number" inputmode="numeric" min="25" max="60" required></label>
+          </div>
+        </fieldset>
+
+        <fieldset class="panel settings-group">
+          <legend>Alerts</legend>
+          <label class="setting"><span><strong>Enable notifications</strong><small>Telegram, when configured in .env</small></span><input type="checkbox" name="notifications"></label>
+          <div class="form-grid">
+            <label class="field"><span>High power alert (W)</span><input name="power_alert_watts" type="number" inputmode="numeric" min="1" max="10000" required></label>
+            <label class="field"><span>Low power alert (W, 0 off)</span><input name="power_low_watts" type="number" inputmode="numeric" min="0" max="10000" required></label>
+          </div>
+        </fieldset>
+
+        <fieldset class="panel settings-group">
+          <legend>Costs</legend>
+          <div class="form-grid">
+            <label class="field"><span>Electricity rate per kWh</span><input name="electricity_rate" type="number" inputmode="decimal" min="0" max="10000" step="0.01" required></label>
+            <label class="field"><span>Currency</span><select name="currency"><option>INR</option><option>USD</option><option>EUR</option><option>GBP</option></select></label>
+          </div>
+        </fieldset>
+
+        <fieldset class="panel settings-group">
+          <legend>Storage</legend>
+          <div class="form-grid">
+            <label class="field"><span>Keep media for (days)</span><input name="media_retention_days" type="number" inputmode="numeric" min="1" max="3650" required></label>
+            <label class="field"><span>Storage limit (GB)</span><input name="media_max_gb" type="number" inputmode="numeric" min="1" max="500" required></label>
+          </div>
+        </fieldset>
+
+        <fieldset class="panel settings-group">
+          <legend>Camera preview</legend>
+          <div class="form-grid">
+            <label class="field"><span>Brightness (%)</span><input name="camera_brightness" type="number" inputmode="numeric" min="50" max="200" required></label>
+            <label class="field"><span>Contrast (%)</span><input name="camera_contrast" type="number" inputmode="numeric" min="50" max="200" required></label>
+          </div>
+          <label class="setting"><span><strong>Mirror preview</strong><small>Flip horizontally</small></span><input type="checkbox" name="camera_mirror"></label>
+          <label class="setting"><span><strong>Flip preview</strong><small>Flip vertically</small></span><input type="checkbox" name="camera_flip"></label>
+        </fieldset>
+      </div>
+      <div class="save-bar"><span class="hint">Changes apply to the whole controller.</span><button class="button button-primary" type="submit">Save settings</button></div>
     </form>
-    <h3>Print costs</h3><div id="workshop-costs"></div>
-    <h3>Monthly spending</h3><div id="workshop-months"></div>
-    <p class="workshop-note">Electricity is integrated from P110 readings during tracked jobs. Missing readings and unallocated filament are excluded.</p>
-  </details>
+  </div>
 </section>
+
+<dialog id="media-dialog" class="modal media-modal" aria-labelledby="media-title">
+  <div class="modal-card media-card">
+    <div class="modal-head"><h2 id="media-title">Media</h2><button class="icon-btn" id="media-close" type="button" aria-label="Close viewer">{{ icon("M6 6l12 12M18 6 6 18") }}</button></div>
+    <div id="media-stage" class="media-stage"></div>
+    <div class="modal-actions spread"><span id="media-meta" class="hint"></span>
+      <div class="button-row"><a class="button" id="media-download" href="#" download>{{ icon("M12 4v11M7 11l5 5 5-5M5 20h14") }}Download</a><button class="button button-danger" id="media-delete" type="button">{{ icon("M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3") }}Delete</button></div>
+    </div>
+  </div>
+</dialog>

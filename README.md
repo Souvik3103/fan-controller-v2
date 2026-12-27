@@ -16,20 +16,38 @@ Features:
 
 ## A1 dashboard
 
-The overview pairs the live camera with print progress, temperatures and job
-controls. On phones the panels stack; swipe the navigation bar to reach all
-sections. **Controls** contains ventilation and lighting, including the night
-schedule. **Camera tools** contains the case light, browser timelapse and
-scene monitoring. Background recordings and automation remain in **Workshop
-tools**.
+The dashboard has four views, reachable from the top bar (a bottom tab bar on
+phones). Links such as `/#control` open a view directly, and the older anchors
+(`#camera-tools`, `#printer-power`, `#thermal`, `#settings`) still work.
+
+- **Live**: camera, print progress ring, pause/resume/stop, nozzle, bed and
+  chamber temperatures, and an at-a-glance row for fan, LED strip, printer
+  outlet and printer link. The A1 has no chamber sensor, so its chamber value
+  is a constant 5 °C.
+- **Control**: ventilation and fan automation, LED lighting with the night
+  schedule, Tapo printer power, and the browser camera tools (case light,
+  timelapse, scene monitoring).
+- **Insights**: temperature and power charts, print history, events and host
+  health.
+- **Workshop**: recordings gallery, spools and print costs, maintenance,
+  analytics and automation settings.
+
+Stop, printer power-off (typed `POWER OFF`), media deletion and enabling
+auto-pause or auto-shutdown ask for confirmation in the page. Telemetry is
+flagged as stale only while a print is active, because an idle A1 reports
+slowly.
+
+Socket.IO and Chart.js are vendored in `static/vendor/`, so the dashboard works
+without internet access.
 
 For a UI-only update, keep a copy of `templates/dashboard.html`,
-`templates/led.html`, `static/dashboard.js` and the matching stylesheet.
-On the Pi, wait for an idle printer and completed fan cooldown, then run
-`sudo systemctl restart fan-controller-v2.service` to reload cached templates.
+`templates/led.html`, `templates/workshop.html`, `static/console.css`,
+`static/ui.js`, `static/dashboard.js`, `static/led.js` and
+`static/workshop.js`. On the Pi, wait for an idle printer and completed fan
+cooldown, then restart `fan-controller-v2.service` to reload cached templates.
 Refresh `http://192.168.1.50:5001/` and check the camera, live status and
-controls. To roll back, restore the matching files together and repeat the
-idle restart and refresh. No database migration or hardware change is needed.
+controls. To roll back, restore those files together and repeat the idle
+restart and refresh. No database migration or hardware change is needed.
 
 ## Install
 

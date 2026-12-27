@@ -1,757 +1,649 @@
-const socket = io();
-
-let temperatureChart = null;
-let tapoPowerChart = null;
-let tapoRange = "1h";
-let temperatureRange = "15m";
-let previousPrinterState = null;
-let previousPrinterError = null;
-let previousFanMode = null;
-let liveAlertTimeout = null;
-
-const sectionLinks = [...document.querySelectorAll(".nav-link")];
-const topbar = document.querySelector(".topbar");
-
-function highlightSection() {
-    const threshold = topbar.offsetHeight + 32;
-    const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 1;
-    const current = atBottom ? sectionLinks.at(-1) : sectionLinks.findLast(link =>
-        document.querySelector(link.hash).getBoundingClientRect().top <= threshold
-    ) || sectionLinks[0];
-    if (current.hasAttribute("aria-current")) return;
-    sectionLinks.forEach(link => link.removeAttribute("aria-current"));
-    current.setAttribute("aria-current", "location");
-    const nav = current.parentElement;
-    nav.scrollLeft = current.offsetLeft - nav.offsetLeft - (nav.clientWidth - current.offsetWidth) / 2;
-}
-
-window.addEventListener("scroll", highlightSection, {passive: true});
-window.addEventListener("resize", highlightSection);
-highlightSection();
-
-function formatTime(seconds) {
-    if (seconds === null || seconds === undefined) return "--";
-
-    seconds = Math.max(0, Number(seconds));
-
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    const secs = seconds % 60;
-
-    return (
-        String(hours).padStart(2, "0") + ":" +
-        String(minutes).padStart(2, "0") + ":" +
-        String(secs).padStart(2, "0")
-    );
-}
-
-function formatRemaining(minutes) {
-    if (minutes === null || minutes === undefined) return "--";
-
-    minutes = Math.max(0, Number(minutes));
-    const hours = Math.floor(minutes / 60);
-    const mins = minutes % 60;
-
-    return hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
-}
-
-function temperature(value) {
-    if (value === null || value === undefined || Number.isNaN(Number(value))) {
-        return "--";
-    }
-    return `${Number(value).toFixed(2)}°C`;
-}
-
-function setConnectionStatus(printer) {
-    const element = document.getElementById("connection");
-    const text = document.getElementById("connection-text");
-
-    element.classList.remove("online", "busy", "offline");
-
-    if (!printer.connected) {
-        element.classList.add("offline");
-        text.innerText = "OFFLINE";
-        return;
-    }
-
-    const busyStates = [
-        "PREPARE", "RUNNING", "SLICING", "INIT", "PAUSE"
-    ];
-
-    if (busyStates.includes(printer.state)) {
-        element.classList.add("busy");
-        text.innerText = printer.state === "PAUSE" ? "PAUSED" : "BUSY";
-    } else {
-        element.classList.add("online");
-        text.innerText = "ONLINE";
-    }
-}
-
-function updateDataFreshness(printer) {
-    const indicator = document.getElementById("data-freshness");
-    const age = printer.telemetry_age_seconds;
-
-    indicator.classList.remove("fresh", "stale");
-    if (age === null || age === undefined) {
-        indicator.innerText = "Waiting for printer data";
-        indicator.classList.add("stale");
-        return;
-    }
-
-    const seconds = Math.max(0, Math.floor(Number(age)));
-    indicator.innerText = seconds < 5 ? "Updated just now" : `Updated ${seconds}s ago`;
-    indicator.classList.add(seconds <= 30 ? "fresh" : "stale");
-}
-
-function showLiveAlert(title, message, kind = "notice") {
-    const banner = document.getElementById("live-alert");
-    banner.className = `live-alert ${kind}`;
-    banner.innerHTML = `<strong>${escapeHtml(title)}</strong><span>${escapeHtml(message)}</span>`;
-    banner.hidden = false;
-    clearTimeout(liveAlertTimeout);
-    liveAlertTimeout = setTimeout(() => { banner.hidden = true; }, 12000);
-}
-
-function updateTransitionAlerts(printer, fan) {
-    const state = printer.state;
-    const error = printer.error_code;
-
-    if (previousPrinterState !== null && state !== previousPrinterState) {
-        if (state === "FINISH") showLiveAlert("Print complete", printer.filename || "The A1 finished the print.", "success");
-        if (state === "FAILED") showLiveAlert("Print failed", error ? `Printer error ${error}` : "The A1 reported a failed print.", "danger");
-        if (state === "PAUSE") showLiveAlert("Print paused", printer.activity || "The A1 is paused.", "notice");
-        if (["PREPARE", "RUNNING", "SLICING", "INIT"].includes(state) && !["PREPARE", "RUNNING", "SLICING", "INIT"].includes(previousPrinterState)) {
-            showLiveAlert("Print started", printer.filename || "The A1 started a new job.", "notice");
-        }
-    }
-    if (error !== null && error !== undefined && error !== "" && error !== previousPrinterError) {
-        showLiveAlert("Printer error", `Error code ${error}`, "danger");
-    }
-    if (previousFanMode === "cooldown" && fan.mode !== "cooldown") {
-        showLiveAlert("Cooldown complete", "The post-print ventilation cycle has ended.", "success");
-    }
-
-    previousPrinterState = state;
-    previousPrinterError = error;
-    previousFanMode = fan.mode;
-}
-
-function updateDashboard(data) {
-    const printer = data.printer;
-    const fan = data.fan;
-
-    setConnectionStatus(printer);
-    updateDataFreshness(printer);
-    updateTransitionAlerts(printer, fan);
-    if (data.tapo) updateTapoPanel(data.tapo);
-    if (data.led && typeof updateLEDPanel === "function") updateLEDPanel(data.led);
-
-    const idle = printer.state === "IDLE";
-    document.getElementById("printer-activity").innerText =
-        idle && printer.activity === "Idle" ? "No active print" : printer.activity || "Unknown";
-
-    const state = document.getElementById("printer-state");
-    state.innerText = printer.state_label || printer.state || "UNKNOWN";
-    state.dataset.state = printer.state;
-
-    document.getElementById("filename").innerText =
-        printer.filename || (idle ? "" : "No file reported");
-
-    const progress = Math.max(0, Math.min(100, Number(printer.progress || 0)));
-
-    document.getElementById("progress").style.width = `${progress}%`;
-    document.querySelector(".progress-container").setAttribute("aria-valuenow", progress);
-    document.getElementById("progress-text").innerText = `${progress}%`;
-
-    document.getElementById("nozzle").innerText =
-        temperature(printer.nozzle_temperature);
-
-    document.getElementById("bed").innerText =
-        temperature(printer.bed_temperature);
-
-    document.getElementById("chamber").innerText =
-        temperature(printer.chamber_temperature);
-
-    for (const sensor of ["nozzle", "bed"]) {
-        const target = printer[`${sensor}_target_temperature`];
-        const label = document.getElementById(`${sensor}-target`);
-        if (label) label.textContent = target == null ? "" : `Target ${target}°C`;
-    }
-
-    if (printer.current_layer != null && printer.total_layers > 0) {
-        document.getElementById("layer").innerText =
-            `${printer.current_layer} / ${printer.total_layers}`;
-    } else {
-        document.getElementById("layer").innerText = "--";
-    }
-
-    document.getElementById("remaining").innerText =
-        idle ? "--" : formatRemaining(printer.remaining_minutes);
-
-    document.getElementById("wifi").innerText =
-        printer.wifi_signal || "--";
-
-    document.getElementById("print-speed").innerText =
-        printer.print_speed !== null && printer.print_speed !== undefined
-            ? `${printer.print_speed}`
-            : "--";
-
-    const finishElement = document.getElementById("finish-time");
-
-    if (printer.estimated_end_time) {
-        const finish = new Date(printer.estimated_end_time);
-        finishElement.innerText = finish.toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit"
-        });
-    } else {
-        finishElement.innerText = "--";
-    }
-
-    document.getElementById("resume-button").disabled =
-        printer.state !== "PAUSE";
-
-    document.getElementById("pause-button").disabled =
-        printer.state !== "RUNNING";
-
-    document.getElementById("stop-button").disabled =
-        !["RUNNING", "PAUSE", "PREPARE"].includes(printer.state);
-
-    const fanIndicator = document.getElementById("fan-indicator");
-
-    fanIndicator.className =
-        fan.on ? "fan-indicator on" : "fan-indicator off";
-
-    document.getElementById("fan-status").innerText =
-        fan.on ? "ON" : "OFF";
-
-    document.getElementById("fan-mode").innerText =
-        fan.mode.toUpperCase();
-
-    updateModeButtons(
-        fan.mode === "bambu" || fan.mode === "cooldown"
-            ? "bambu"
-            : "manual"
-    );
-
-    document.getElementById("timer-display").innerText =
-        formatTime(fan.timer_remaining);
-}
-
-socket.on("status", updateDashboard);
-
-async function api(url, options = {}) {
-    const response = await fetch(url, options);
-
-    let data = {};
-    try {
-        data = await response.json();
-    } catch (_) {}
-
-    if (!response.ok) {
-        throw new Error(data.error || `Request failed: ${response.status}`);
-    }
-
-    return data;
-}
-
-async function setMode(mode) {
-    try {
-        await api("/api/mode", {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({mode})
-        });
-
-        updateModeButtons(mode);
-    } catch (error) {
-        alert(error.message);
-    }
-}
-
-function updateModeButtons(mode) {
-    document.getElementById("manual-mode")
-        .classList.toggle("active", mode === "manual");
-
-    document.getElementById("bambu-mode")
-        .classList.toggle("active", mode === "bambu");
-}
-
-async function loadStatus() {
-    try {
-        updateDashboard(await api("/api/status"));
-    } catch (error) {
-        console.error(error);
-    }
-}
-
-async function fanOn() {
-    try { await api("/api/fan/on", {method: "POST"}); }
-    catch (error) { alert(error.message); }
-}
-
-async function fanOff() {
-    try { await api("/api/fan/off", {method: "POST"}); }
-    catch (error) { alert(error.message); }
-}
-
-async function startFanPreset(minutes) {
-    document.getElementById("hours").value = Math.floor(minutes / 60);
-    document.getElementById("minutes").value = minutes % 60;
-    document.getElementById("seconds").value = 0;
-    await startTimer();
-}
-
-async function startTimer() {
-    const hours = Number(document.getElementById("hours").value);
-    const minutes = Number(document.getElementById("minutes").value);
-    const seconds = Number(document.getElementById("seconds").value);
-
-    try {
-        await api("/api/timer", {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({hours, minutes, seconds})
-        });
-    } catch (error) {
-        alert(error.message);
-    }
-}
-
-async function cancelTimer() {
-    try { await api("/api/timer", {method: "DELETE"}); }
-    catch (error) { alert(error.message); }
-}
-
-async function resumePrint() {
-    if (!confirm("Resume the printer?")) return;
-
-    try { await api("/api/printer/resume", {method: "POST"}); }
-    catch (error) { alert(error.message); }
-}
-
-async function pausePrint() {
-    try { await api("/api/printer/pause", {method: "POST"}); }
-    catch (error) { alert(error.message); }
-}
-
-async function stopPrint() {
-    if (!confirm("STOP the current print? This cannot be undone.")) return;
-
-    try { await api("/api/printer/stop", {method: "POST"}); }
-    catch (error) { alert(error.message); }
-}
-
-async function saveSettings() {
-    const data = {
-        automation_enabled:
-            document.getElementById("automation-enabled").checked ? 1 : 0,
-        fan_while_printing:
-            document.getElementById("fan-printing").checked ? 1 : 0,
-        fan_on_error:
-            document.getElementById("fan-error").checked ? 1 : 0,
-        cooldown_minutes:
-            Number(document.getElementById("cooldown").value)
+/* Dashboard: live status, print controls, fan, power, charts, history. */
+(() => {
+    "use strict";
+
+    const { $, $$, escapeHtml, toast, timeAgo, formatDuration, withBusy } = window.UI;
+    const confirmDialog = window.UI.confirm;
+
+    const ACTIVE = ["PREPARE", "RUNNING", "SLICING", "INIT"];
+    const BUSY = [...ACTIVE, "PAUSE"];
+    const SPEEDS = { 1: "Silent", 2: "Standard", 3: "Sport", 4: "Ludicrous" };
+    const MODE_LABELS = { manual: "Manual", bambu: "Bambu Auto", cooldown: "Cooldown" };
+    const MODE_HINTS = {
+        manual: "Manual keeps the fan under your control. Bambu Auto follows the printer state.",
+        bambu: "The fan follows the printer: it runs during prints and keeps going through the cooldown."
     };
+    const SCALE = { nozzle: 300, bed: 120, chamber: 80 };
+    const APP_TITLE = "A1 Console · Workshop";
 
-    try {
-        await api("/api/settings", {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify(data)
-        });
+    let temperatureChart = null, tapoChart = null;
+    let temperatureRange = "15m", tapoRange = "1h";
+    let previousState = null, previousError = null, previousFanMode = null;
+    let latestPrinter = null, lastPrint = null;
+    let socketLive = false, controllerDown = false;
 
-        alert("Settings saved.");
-    } catch (error) {
-        alert(error.message);
+    /* ───────── formatting ───────── */
+    function clock(seconds) {
+        if (seconds == null) return "--";
+        const total = Math.max(0, Math.floor(Number(seconds)));
+        const pad = value => String(value).padStart(2, "0");
+        return pad(Math.floor(total / 3600)) + ":" + pad(Math.floor((total % 3600) / 60)) + ":" + pad(total % 60);
     }
-}
 
-async function loadSettings() {
-    try {
-        const data = await api("/api/settings");
-
-        document.getElementById("automation-enabled").checked =
-            data.automation_enabled;
-
-        document.getElementById("fan-printing").checked =
-            data.fan_while_printing;
-
-        document.getElementById("fan-error").checked =
-            data.fan_on_error;
-
-        document.getElementById("cooldown").value =
-            data.cooldown_minutes;
-    } catch (error) {
-        console.error(error);
+    function remaining(minutes) {
+        if (minutes == null) return "--";
+        const total = Math.max(0, Number(minutes));
+        const hours = Math.floor(total / 60), mins = total % 60;
+        return hours > 0 ? hours + "h " + mins + "m" : mins + "m";
     }
-}
 
-async function loadEvents() {
-    try {
-        const events = await api("/api/events?limit=10");
-        const container = document.getElementById("events");
+    const degrees = value => (value == null || Number.isNaN(Number(value))) ? null : Number(value).toFixed(1);
+    const clamp = (value, low = 0, high = 100) => Math.max(low, Math.min(high, value));
 
-        container.innerHTML = "";
+    function uptime(seconds) {
+        if (seconds == null) return "--";
+        const days = Math.floor(seconds / 86400), hours = Math.floor((seconds % 86400) / 3600), minutes = Math.floor((seconds % 3600) / 60);
+        if (days) return days + "d " + hours + "h";
+        if (hours) return hours + "h " + minutes + "m";
+        return minutes + "m";
+    }
 
-        if (!events.length) {
-            container.innerHTML = "<div class='event'>No events yet.</div>";
-            return;
+    /* ───────── api ───────── */
+    async function api(url, options = {}) {
+        const response = await fetch(url, options);
+        let data = {};
+        try { data = await response.json(); } catch (_) { /* empty body */ }
+        if (!response.ok) throw new Error(data.error || "Request failed (" + response.status + ")");
+        return data;
+    }
+
+    const send = (url, method = "POST", body) => api(url, {
+        method,
+        headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body)
+    });
+
+    const fail = error => toast(error.message, { kind: "danger", title: "Action failed" });
+
+    /* ───────── status rendering ───────── */
+    function renderConnection(printer) {
+        const node = $("#connection"), text = $("#connection-text");
+        node.classList.remove("online", "busy", "offline");
+        if (controllerDown) { node.classList.add("offline"); text.textContent = "No controller"; return; }
+        if (!printer.connected) { node.classList.add("offline"); text.textContent = "Offline"; return; }
+        if (BUSY.includes(printer.state)) {
+            const paused = printer.state === "PAUSE";
+            node.classList.add(paused ? "busy" : "online");
+            text.textContent = paused ? "Paused" : "Printing";
+        } else {
+            node.classList.add("online");
+            text.textContent = "Online";
+        }
+    }
+
+    function renderFreshness(printer) {
+        const node = $("#data-freshness"), age = printer.telemetry_age_seconds;
+        let stale = false, text;
+        if (controllerDown) { text = "Controller unreachable · retrying"; stale = true; }
+        else if (!printer.connected) { text = "Printer offline"; stale = true; }
+        else if (age == null) { text = "Waiting for printer data"; stale = true; }
+        else {
+            const seconds = Math.max(0, Math.floor(Number(age)));
+            text = seconds < 5 ? "Updated just now"
+                : seconds < 60 ? "Updated " + seconds + "s ago"
+                : seconds < 3600 ? "Updated " + Math.floor(seconds / 60) + "m ago"
+                : "Updated " + Math.floor(seconds / 3600) + "h ago";
+            // An idle A1 reports rarely, so only active prints need fresh telemetry.
+            stale = BUSY.includes(printer.state) && seconds > 30;
+        }
+        node.textContent = text;
+        node.classList.toggle("stale", stale);
+    }
+
+    function ringText(printer, state, progress) {
+        if (state === "OFFLINE") return ["Offline", "no connection"];
+        if (state === "FINISH") return ["Done", "print complete"];
+        if (state === "FAILED") return ["Failed", "print failed"];
+        if (state === "IDLE") return ["Ready", "printer idle"];
+        if (state === "UNKNOWN") return ["--", "waiting"];
+        return [progress + "%", state === "PAUSE" ? "paused" : "complete"];
+    }
+
+    function renderJob(printer) {
+        const state = printer.connected ? (printer.state || "UNKNOWN") : "OFFLINE";
+        const idle = ["IDLE", "UNKNOWN", "OFFLINE"].includes(state);
+        const progress = clamp(Math.round(Number(printer.progress || 0)));
+        const shown = idle ? 0 : state === "FINISH" ? 100 : progress;
+
+        $("#job").dataset.state = state;
+        const pill = $("#printer-state");
+        pill.textContent = printer.connected ? (printer.state_label || printer.state || "Unknown") : "Offline";
+        pill.dataset.state = state;
+
+        const [big, caption] = ringText(printer, state, progress);
+        $("#progress-text").textContent = big;
+        $("#ring-caption").textContent = caption;
+        const ring = $("#progress");
+        ring.style.strokeDasharray = shown + " 100";
+        ring.style.opacity = shown > 0 ? "1" : "0";
+        const bar = $(".ring");
+        bar.setAttribute("aria-valuenow", String(shown));
+        bar.setAttribute("aria-valuetext", big + ", " + caption);
+
+        $("#printer-activity").textContent = state === "OFFLINE" ? "Printer offline"
+            : (state === "IDLE" && printer.activity === "Idle") ? "No active print" : printer.activity || "Unknown";
+        $("#filename").textContent = idle ? "" : printer.filename || "No file reported";
+
+        const note = $("#last-print");
+        note.removeAttribute("data-tone");
+        if (printer.error_code) {
+            note.textContent = "Printer error " + printer.error_code;
+            note.dataset.tone = "bad";
+        } else if (idle && lastPrint) {
+            const when = lastPrint.finished_at || lastPrint.started_at;
+            note.textContent = "Last print · " + (lastPrint.filename || "Unknown") + " · " +
+                String(lastPrint.final_state || "").toLowerCase() + (when ? " " + timeAgo(when) : "");
+        } else {
+            note.textContent = "";
         }
 
-        events.forEach(event => {
-            const element = document.createElement("div");
-            element.className = "event";
+        $("#layer").textContent = printer.current_layer != null && printer.total_layers > 0
+            ? printer.current_layer + " / " + printer.total_layers : "--";
+        $("#remaining").textContent = BUSY.includes(state) ? remaining(printer.remaining_minutes) : "--";
+        $("#finish-time").textContent = BUSY.includes(state) && printer.estimated_end_time
+            ? new Date(printer.estimated_end_time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "--";
+        const speed = BUSY.includes(state) ? printer.print_speed : null;
+        $("#print-speed").textContent = speed == null ? "--" : (SPEEDS[speed] || "Level " + speed);
+        $("#print-speed").title = speed == null ? "" : "Speed level " + speed;
+        $("#wifi").textContent = printer.wifi_signal || "--";
 
-            const date = new Date(event.timestamp * 1000);
+        $("#resume-button").disabled = printer.state !== "PAUSE";
+        $("#pause-button").disabled = printer.state !== "RUNNING";
+        $("#stop-button").disabled = !["RUNNING", "PAUSE", "PREPARE"].includes(printer.state);
 
-            element.innerHTML = `
-                <span class="event-time">${date.toLocaleTimeString()}</span>
-                <span class="event-type">${escapeHtml(event.event_type)}</span>
-                <span>${escapeHtml(event.message)}</span>
-            `;
-
-            container.appendChild(element);
-        });
-    } catch (error) {
-        console.error(error);
+        if (ACTIVE.includes(state)) document.title = progress + "% · " + (printer.filename || "Printing") + " · A1 Console";
+        else if (state === "PAUSE") document.title = "Paused · " + (printer.filename || "print") + " · A1 Console";
+        else if (state === "FINISH") document.title = "Done · " + (printer.filename || "print") + " · A1 Console";
+        else if (state === "FAILED") document.title = "Failed · A1 Console";
+        else document.title = APP_TITLE;
     }
-}
 
-function escapeHtml(value) {
-    return String(value ?? "")
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;")
-        .replaceAll('"', "&quot;")
-        .replaceAll("'", "&#039;");
-}
-
-async function loadPrintSummary() {
-    try {
-        const summary = await api("/api/print-summary");
-        document.getElementById("print-total").innerText = summary.total_jobs;
-        document.getElementById("print-success-rate").innerText =
-            summary.success_rate === null ? "--" : `${summary.success_rate}%`;
-        document.getElementById("print-average-duration").innerText =
-            summary.average_duration_seconds === null
-                ? "--"
-                : formatTime(summary.average_duration_seconds);
-    } catch (error) {
-        console.error(error);
-    }
-}
-
-async function loadPrintHistory() {
-    try {
-        const prints = await api("/api/prints?limit=10");
-        const container = document.getElementById("print-history");
-
-        if (!prints.length) {
-            container.innerHTML = "No print history yet.";
-            return;
+    function heatState(value, target) {
+        if (value == null) return { text: "Waiting for data", heating: false, hot: false };
+        if (target > 0) {
+            const gap = target - value;
+            if (gap > 3) return { text: "Heating · " + Math.round(gap) + "° to go", heating: true, hot: false };
+            if (gap < -3) return { text: "Above target", heating: false, hot: true };
+            return { text: "At target", heating: true, hot: false };
         }
-
-        container.innerHTML = prints.map(print => {
-            const duration = print.duration_seconds
-                ? formatTime(print.duration_seconds)
-                : "--";
-
-            const started = print.started_at
-                ? new Date(print.started_at * 1000).toLocaleString()
-                : "--";
-
-            const failure = print.failure_reason
-                ? `<small class="print-reason">${escapeHtml(print.failure_reason)}</small>`
-                : "";
-
-            return `
-                <div class="print-row">
-                    <div class="print-job"><strong>${escapeHtml(print.filename || "Unknown")}</strong>${failure}</div>
-                    <span>${escapeHtml(print.final_state || "--")}</span>
-                    <span>${duration}</span>
-                    <span>${started}</span>
-                </div>
-            `;
-        }).join("");
-    } catch (error) {
-        console.error(error);
-    }
-}
-
-function setTemperatureRange(range) {
-    temperatureRange = range;
-
-    document.querySelectorAll(".range-buttons button")
-        .forEach(button => button.classList.remove("active"));
-
-    [...document.querySelectorAll(".range-buttons button")]
-        .find(button => button.innerText === range)
-        ?.classList.add("active");
-
-    loadTemperatureChart();
-}
-
-async function loadTemperatureChart() {
-    try {
-        const data = await api(
-            `/api/temperature?range=${encodeURIComponent(temperatureRange)}`
-        );
-
-        const labels = data.map(item =>
-            new Date(item.timestamp * 1000).toLocaleTimeString([], {
-                hour: "2-digit",
-                minute: "2-digit"
-            })
-        );
-
-        const nozzle = data.map(item => item.nozzle);
-        const bed = data.map(item => item.bed);
-        const chamber = data.map(item => item.chamber);
-
-        const context =
-            document.getElementById("temperature-chart").getContext("2d");
-
-        if (temperatureChart) temperatureChart.destroy();
-
-        temperatureChart = new Chart(context, {
-            type: "line",
-            data: {
-                labels,
-                datasets: [
-                    {label: "Nozzle", data: nozzle, borderColor: "#39db83", backgroundColor: "#39db83", tension: 0.3, spanGaps: true, pointRadius: 0, borderWidth: 2},
-                    {label: "Bed", data: bed, borderColor: "#ffb764", backgroundColor: "#ffb764", tension: 0.3, spanGaps: true, pointRadius: 0, borderWidth: 2},
-                    {label: "Chamber", data: chamber, borderColor: "#74bcff", backgroundColor: "#74bcff", tension: 0.3, spanGaps: true, pointRadius: 0, borderWidth: 2}
-                ]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                animation: false,
-                interaction: {
-                    mode: "index",
-                    intersect: false
-                },
-                scales: {
-                    x: {grid: {color: "#303438"}, ticks: {color: "#a6afb7", maxTicksLimit: 8}},
-                    y: {beginAtZero: false, grid: {color: "#303438"}, ticks: {color: "#a6afb7", callback: value => `${value}°`}}
-                },
-                plugins: {legend: {display: false}, tooltip: {mode: "index", intersect: false}}
-            }
-        });
-    } catch (error) {
-        console.error(error);
-    }
-}
-
-
-function updateTapoPanel(device) {
-    const status = document.getElementById("tapo-status");
-    status.classList.remove("online", "offline");
-    if (!device.configured) {
-        status.innerText = "Credentials needed";
-        status.classList.add("offline");
-    } else if (device.connected) {
-        status.innerText = "Connected";
-        status.classList.add("online");
-    } else {
-        status.innerText = "Offline";
-        status.classList.add("offline");
+        if (value >= 50) return { text: "Cooling down · still hot", heating: false, hot: true };
+        return { text: "Idle", heating: false, hot: false };
     }
 
-    document.getElementById("tapo-on-state").innerText =
-        device.on === true ? "ON" : device.on === false ? "OFF" : "--";
-    document.getElementById("tapo-device-name").innerText =
-        `${device.nickname || "Tapo P110"} · ${device.ip_address || ""}`;
-    document.getElementById("tapo-current-power").innerText =
-        device.current_power_w === null || device.current_power_w === undefined
-            ? "--"
-            : `${Number(device.current_power_w).toFixed(1)} W`;
-    document.getElementById("tapo-today-energy").innerText =
-        device.today_energy_kwh === null || device.today_energy_kwh === undefined
-            ? "--"
-            : `${Number(device.today_energy_kwh).toFixed(3)} kWh`;
-    document.getElementById("tapo-month-energy").innerText =
-        device.month_energy_kwh === null || device.month_energy_kwh === undefined
-            ? "--"
-            : `${Number(device.month_energy_kwh).toFixed(3)} kWh`;
-    document.getElementById("tapo-error").innerText = device.error || "";
+    function renderTemps(printer) {
+        for (const sensor of ["nozzle", "bed", "chamber"]) {
+            const value = printer[sensor + "_temperature"];
+            const target = printer[sensor + "_target_temperature"];
+            const text = degrees(value);
+            const out = $("#" + sensor);
+            out.textContent = text ?? "--";
+            out.parentElement.toggleAttribute("data-empty", text === null);
+            const meter = out.closest(".temp-card").querySelector(".meter");
+            $("#" + sensor + "-fill").style.width = clamp((Number(value) || 0) / SCALE[sensor] * 100) + "%";
+            if (sensor === "chamber") continue;
 
-    const age = device.last_update === null || device.last_update === undefined
-        ? null
-        : Math.max(0, Math.floor(Date.now() / 1000 - Number(device.last_update)));
-    document.getElementById("tapo-last-update").innerText = age === null
-        ? "Energy readings update every 15 seconds."
-        : `Last reading ${age < 5 ? "just now" : `${age}s ago`} · refreshes every 15 seconds`;
-
-    const ipInput = document.getElementById("tapo-ip");
-    if (document.activeElement !== ipInput && device.ip_address) {
-        ipInput.value = device.ip_address;
+            const tick = $("#" + sensor + "-tick");
+            tick.hidden = !(target > 0);
+            if (target > 0) tick.style.left = clamp(target / SCALE[sensor] * 100) + "%";
+            $("#" + sensor + "-target").textContent = target > 0 ? "Target " + Math.round(target) + "°" : "Heater off";
+            const heat = heatState(value, target);
+            $("#" + sensor + "-state").textContent = heat.text;
+            out.closest(".temp-card").dataset.heating = String(heat.heating);
+            meter.dataset.tone = heat.hot && !(target > 0) ? "warn" : "";
+        }
     }
-}
 
-async function saveTapoIp() {
-    const ip_address = document.getElementById("tapo-ip").value.trim();
-    try {
-        await api("/api/tapo/settings", {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({ip_address})
-        });
-        await loadTapoHistory();
-    } catch (error) {
-        document.getElementById("tapo-error").innerText = error.message;
+    function setGlance(name, text, tone) {
+        const value = $("#glance-" + name), row = $("#glance-" + name + "-row");
+        if (value) value.textContent = text;
+        if (row) row.dataset.tone = tone;
     }
-}
 
-async function setTapoPower(on) {
-    const payload = {on};
-    if (!on) {
-        try {
+    function renderFan(fan) {
+        const mode = fan.mode || "manual";
+        const picked = mode === "cooldown" ? "bambu" : mode;
+        $("#fan-card").dataset.fan = fan.on ? "on" : "off";
+        $("#fan-indicator").className = "fan-indicator " + (fan.on ? "on" : "off");
+        $("#fan-status").textContent = fan.on ? "On" : "Off";
+        $("#fan-headline").textContent = fan.on ? "Fan is running" : "Fan is off";
+        $("#fan-mode").textContent = (MODE_LABELS[mode] || mode) + (fan.timer_remaining > 0 ? " · timer " + clock(fan.timer_remaining) : "");
+        $("#timer-display").textContent = clock(fan.timer_remaining);
+        updateModeButtons(picked);
+        const timer = fan.timer_remaining > 0 ? " · " + clock(fan.timer_remaining) : "";
+        setGlance("fan", (fan.on ? "On" : "Off") + " · " + (MODE_LABELS[mode] || mode) + timer, fan.on ? "ok" : "idle");
+    }
+
+    function updateModeButtons(mode) {
+        $("#manual-mode").setAttribute("aria-pressed", String(mode === "manual"));
+        $("#bambu-mode").setAttribute("aria-pressed", String(mode === "bambu"));
+        $("#mode-hint").textContent = MODE_HINTS[mode] || MODE_HINTS.manual;
+    }
+
+    function renderLedGlance(led) {
+        if (led.hardware_error) setGlance("led", "Hardware error", "bad");
+        else if (!led.connected) setGlance("led", "SPI unavailable", "warn");
+        else if (led.effective_power) setGlance("led", "On · " + led.effective_brightness + "%", "ok");
+        else setGlance("led", "Off" + (led.night_enabled ? " · night schedule" : ""), "idle");
+    }
+
+    function renderLink(printer) {
+        const age = printer.telemetry_age_seconds;
+        if (!printer.connected) setGlance("link", "Printer offline", "bad");
+        else if (BUSY.includes(printer.state) && age != null && age > 30) setGlance("link", "Stale data · " + Math.round(age) + "s", "warn");
+        else setGlance("link", "Connected" + (printer.wifi_signal ? " · " + printer.wifi_signal : ""), "ok");
+        $("#mqtt-health").textContent = printer.connected ? "Connected" : "Offline";
+    }
+
+    function transitionAlerts(printer, fan) {
+        const state = printer.state, error = printer.error_code;
+        if (previousState !== null && state !== previousState) {
+            const label = printer.filename || "";
+            if (state === "FINISH") toast(label || "The A1 finished the print.", { kind: "success", title: "Print complete" });
+            if (state === "FAILED") toast(error ? "Printer error " + error : "The A1 reported a failed print.", { kind: "danger", title: "Print failed" });
+            if (state === "PAUSE") toast(printer.activity || "The A1 is paused.", { kind: "warn", title: "Print paused" });
+            if (ACTIVE.includes(state) && !ACTIVE.includes(previousState)) toast(label || "The A1 started a new job.", { title: "Print started" });
+        }
+        if (error != null && error !== "" && error !== previousError) toast("Error code " + error, { kind: "danger", title: "Printer error" });
+        if (previousFanMode === "cooldown" && fan.mode !== "cooldown") toast("The post-print ventilation cycle has ended.", { kind: "success", title: "Cooldown complete" });
+        previousState = state;
+        previousError = error;
+        previousFanMode = fan.mode;
+    }
+
+    function updateDashboard(data) {
+        controllerDown = false;
+        const printer = latestPrinter = data.printer, fan = data.fan;
+        renderConnection(printer);
+        renderFreshness(printer);
+        transitionAlerts(printer, fan);
+        renderJob(printer);
+        renderTemps(printer);
+        renderFan(fan);
+        renderLink(printer);
+        if (data.tapo) renderTapo(data.tapo);
+        if (data.led) {
+            renderLedGlance(data.led);
+            if (typeof updateLEDPanel === "function") updateLEDPanel(data.led);
+        }
+        $("#live-state").textContent = socketLive ? "Live status updates automatically" : "Live push paused · refreshing every few seconds";
+    }
+
+    /* ───────── power (Tapo) ───────── */
+    function renderTapo(device) {
+        const status = $("#tapo-status");
+        status.classList.remove("online", "offline");
+        if (!device.configured) { status.textContent = "Credentials needed"; status.classList.add("offline"); }
+        else if (device.connected) { status.textContent = "Connected"; status.classList.add("online"); }
+        else { status.textContent = "Offline"; status.classList.add("offline"); }
+
+        const state = $("#tapo-on-state");
+        state.textContent = device.on === true ? "ON" : device.on === false ? "OFF" : "--";
+        state.classList.toggle("is-off", device.on === false);
+        $("#tapo-device-name").textContent = (device.nickname || "Tapo P110") + (device.ip_address ? " · " + device.ip_address : "");
+        const watts = device.current_power_w;
+        $("#tapo-current-power").textContent = watts == null ? "--" : Number(watts).toFixed(1) + " W";
+        $("#tapo-today-energy").textContent = device.today_energy_kwh == null ? "--" : Number(device.today_energy_kwh).toFixed(3) + " kWh";
+        $("#tapo-month-energy").textContent = device.month_energy_kwh == null ? "--" : Number(device.month_energy_kwh).toFixed(3) + " kWh";
+        $("#tapo-error").textContent = device.error || "";
+        $("#tapo-last-update").textContent = device.last_update == null
+            ? "Energy readings update every 15 seconds."
+            : "Last reading " + timeAgo(device.last_update) + " · refreshes every 15 seconds";
+
+        const ip = $("#tapo-ip");
+        if (document.activeElement !== ip && device.ip_address) ip.value = device.ip_address;
+
+        if (!device.configured) setGlance("outlet", "Setup needed", "warn");
+        else if (!device.connected) setGlance("outlet", "Offline", "bad");
+        else if (device.on) setGlance("outlet", "On" + (watts != null ? " · " + Number(watts).toFixed(0) + " W" : ""), "ok");
+        else setGlance("outlet", "Off", "idle");
+    }
+
+    async function setTapoPower(on) {
+        const payload = { on };
+        if (!on) {
             const status = await api("/api/status");
             const printer = status.printer;
-            const activeStates = ["PREPARE", "RUNNING", "SLICING", "INIT", "PAUSE"];
-            const uncertain = !printer.connected || printer.telemetry_age_seconds === null || printer.telemetry_age_seconds > 30;
-            const active = activeStates.includes(printer.state);
-
+            const uncertain = !printer.connected || printer.telemetry_age_seconds == null || printer.telemetry_age_seconds > 30;
+            const active = BUSY.includes(printer.state);
             if (uncertain || active) {
-                const phrase = prompt(
-                    `The printer is ${uncertain ? "unreachable or reporting stale data" : printer.state}. Cutting outlet power can interrupt the printer and ruin the job. Type POWER OFF to continue.`
-                );
-                if (phrase !== "POWER OFF") return;
-                payload.confirmation = phrase;
+                const ok = await confirmDialog({
+                    title: "Cut printer power?",
+                    message: "The printer is " + (uncertain ? "unreachable or reporting stale data" : printer.state) +
+                        ". Cutting outlet power can interrupt the printer and ruin the job.",
+                    confirmLabel: "Cut power", tone: "danger", requireText: "POWER OFF"
+                });
+                if (!ok) return;
+                payload.confirmation = "POWER OFF";
             } else {
-                if (!confirm("Turn off the printer outlet? The printer must be idle.")) return;
+                const ok = await confirmDialog({
+                    title: "Turn off the printer outlet?",
+                    message: "The printer is idle. Mains power to the A1 will be switched off.",
+                    confirmLabel: "Turn off", tone: "danger"
+                });
+                if (!ok) return;
                 payload.confirmed = true;
             }
+        }
+        await send("/api/tapo/power", "POST", payload);
+        toast(on ? "The outlet is switching on." : "The outlet has been switched off.", { kind: "success", title: on ? "Power on requested" : "Printer power off" });
+    }
+
+    async function saveTapoIp() {
+        try {
+            await send("/api/tapo/settings", "POST", { ip_address: $("#tapo-ip").value.trim() });
+            $("#tapo-error").textContent = "";
+            toast("Outlet address saved.", { kind: "success" });
+            await loadTapoHistory();
+        } catch (error) { $("#tapo-error").textContent = error.message; }
+    }
+
+    /* ───────── actions ───────── */
+    async function startTimer() {
+        const hours = Number($("#hours").value), minutes = Number($("#minutes").value), seconds = Number($("#seconds").value);
+        await send("/api/timer", "POST", { hours, minutes, seconds });
+        toast("Fan will switch off in " + clock(hours * 3600 + minutes * 60 + seconds) + ".", { kind: "success", title: "Timer started" });
+    }
+
+    const actions = {
+        "mode": async button => { await send("/api/mode", "POST", { mode: button.dataset.mode }); updateModeButtons(button.dataset.mode); },
+        "fan-on": () => send("/api/fan/on"),
+        "fan-off": () => send("/api/fan/off"),
+        "timer-start": () => startTimer(),
+        "timer-cancel": async () => { await send("/api/timer", "DELETE"); toast("Fan timer cancelled."); },
+        "timer-preset": button => {
+            const minutes = Number(button.dataset.minutes);
+            $("#hours").value = Math.floor(minutes / 60);
+            $("#minutes").value = minutes % 60;
+            $("#seconds").value = 0;
+            return startTimer();
+        },
+        "pause": async () => { await send("/api/printer/pause"); toast("The printer will pause shortly.", { title: "Pause sent" }); },
+        "resume": async () => {
+            const ok = await confirmDialog({ title: "Resume print?", message: "The printer will continue the paused job.", confirmLabel: "Resume" });
+            if (!ok) return;
+            await send("/api/printer/resume");
+            toast("The printer will resume shortly.", { title: "Resume sent" });
+        },
+        "stop": async () => {
+            const ok = await confirmDialog({
+                title: "Stop this print?", message: "The current job will be cancelled. This cannot be undone.",
+                confirmLabel: "Stop print", tone: "danger"
+            });
+            if (!ok) return;
+            await send("/api/printer/stop");
+            toast("The job is being cancelled.", { kind: "warn", title: "Stop sent" });
+        },
+        "save-settings": async () => {
+            await send("/api/settings", "POST", {
+                automation_enabled: $("#automation-enabled").checked ? 1 : 0,
+                fan_while_printing: $("#fan-printing").checked ? 1 : 0,
+                fan_on_error: $("#fan-error").checked ? 1 : 0,
+                cooldown_minutes: Number($("#cooldown").value)
+            });
+            toast("Fan automation settings saved.", { kind: "success", title: "Saved" });
+        },
+        "tapo-power": button => setTapoPower(button.dataset.on === "true"),
+        "tapo-save-ip": () => saveTapoIp(),
+        "temp-range": button => { temperatureRange = button.dataset.range; syncRange(button, "temp-range"); return loadTemperatureChart(); },
+        "tapo-range": button => { tapoRange = button.dataset.range; syncRange(button, "tapo-range"); return loadTapoHistory(); }
+    };
+
+    function syncRange(selected, action) {
+        $$('[data-action="' + action + '"]').forEach(button => {
+            const on = button === selected;
+            button.classList.toggle("active", on);
+            button.setAttribute("aria-pressed", String(on));
+        });
+    }
+
+    document.addEventListener("click", event => {
+        const button = event.target.closest("[data-action]");
+        if (!button || button.disabled) return;
+        const handler = actions[button.dataset.action];
+        if (!handler) return;
+        withBusy(button, async () => { try { await handler(button, event); } catch (error) { fail(error); } });
+    });
+
+    /* ───────── data loaders ───────── */
+    async function loadStatus() {
+        try {
+            updateDashboard(await api("/api/status"));
         } catch (error) {
-            document.getElementById("tapo-error").innerText = error.message;
-            return;
+            controllerDown = true;
+            if (latestPrinter) { renderConnection(latestPrinter); renderFreshness(latestPrinter); }
         }
     }
 
-    try {
-        await api("/api/tapo/power", {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify(payload)
-        });
-    } catch (error) {
-        document.getElementById("tapo-error").innerText = error.message;
+    async function loadSettings() {
+        try {
+            const data = await api("/api/settings");
+            $("#automation-enabled").checked = !!data.automation_enabled;
+            $("#fan-printing").checked = !!data.fan_while_printing;
+            $("#fan-error").checked = !!data.fan_on_error;
+            $("#cooldown").value = data.cooldown_minutes;
+        } catch (error) { console.error(error); }
     }
-}
 
-function setTapoRange(range) {
-    tapoRange = range;
-    document.querySelectorAll(".tapo-range-buttons button")
-        .forEach(button => button.classList.toggle("active", button.innerText === range));
-    loadTapoHistory();
-}
+    function emptyState(title, text) {
+        return '<div class="empty"><strong>' + escapeHtml(title) + "</strong><span>" + escapeHtml(text) + "</span></div>";
+    }
 
-async function loadTapoHistory() {
-    try {
-        const data = await api(`/api/tapo/history?range=${encodeURIComponent(tapoRange)}`);
-        const canvas = document.getElementById("tapo-power-chart");
-        if (!canvas) return;
-        if (tapoPowerChart) tapoPowerChart.destroy();
+    async function loadEvents() {
+        try {
+            const events = await api("/api/events?limit=10");
+            const box = $("#events");
+            if (!events.length) { box.innerHTML = emptyState("No events yet", "Printer and automation activity will appear here."); return; }
+            box.innerHTML = events.map(item => {
+                const date = new Date(item.timestamp * 1000);
+                return '<div class="event"><span class="event-time" title="' + escapeHtml(date.toLocaleString()) + '">' +
+                    escapeHtml(date.toLocaleTimeString([], { hour12: false })) + '</span><span class="event-type">' +
+                    escapeHtml(item.event_type) + "</span><span>" + escapeHtml(item.message) + "</span></div>";
+            }).join("");
+        } catch (error) { console.error(error); }
+    }
 
-        tapoPowerChart = new Chart(canvas.getContext("2d"), {
-            type: "line",
-            data: {
-                labels: data.map(item => new Date(item.timestamp * 1000).toLocaleTimeString([], {
-                    month: tapoRange === "7d" ? "short" : undefined,
-                    day: tapoRange === "7d" ? "numeric" : undefined,
-                    hour: "2-digit",
-                    minute: "2-digit"
-                })),
-                datasets: [{
-                    label: "Power draw (W)",
-                    data: data.map(item => item.current_power_w),
-                    borderColor: "#39db83",
-                    backgroundColor: "rgba(57,219,131,.08)",
-                    fill: true,
-                    tension: 0.25,
-                    spanGaps: true,
-                    pointRadius: 0,
-                    borderWidth: 2
-                }]
+    async function loadPrintSummary() {
+        try {
+            const summary = await api("/api/print-summary");
+            $("#print-total").textContent = summary.total_jobs;
+            $("#print-success-rate").textContent = summary.success_rate === null ? "--" : summary.success_rate + "%";
+            $("#print-average-duration").textContent = summary.average_duration_seconds === null ? "--" : formatDuration(summary.average_duration_seconds);
+        } catch (error) { console.error(error); }
+    }
+
+    async function loadPrintHistory() {
+        try {
+            const prints = await api("/api/prints?limit=10");
+            lastPrint = prints.find(item => item.final_state && item.final_state !== "RUNNING") || null;
+            if (latestPrinter) renderJob(latestPrinter);
+            const box = $("#print-history");
+            if (!prints.length) { box.innerHTML = emptyState("No prints yet", "Completed jobs will be listed here."); return; }
+            box.innerHTML = prints.map(print => {
+                const started = print.started_at ? new Date(print.started_at * 1000) : null;
+                const reason = print.failure_reason ? '<span class="print-reason">' + escapeHtml(print.failure_reason) + "</span>" : "";
+                return '<div class="history-row"><strong>' + escapeHtml(print.filename || "Unknown") + '</strong><span class="result-badge" data-result="' +
+                    escapeHtml(print.final_state || "") + '">' + escapeHtml(print.final_state || "--") + '</span><div class="meta"><span>' +
+                    (print.duration_seconds ? formatDuration(print.duration_seconds) : "--") + "</span><span" +
+                    (started ? ' title="' + escapeHtml(started.toLocaleString()) + '"' : "") + ">" +
+                    (started ? timeAgo(print.started_at) : "--") + "</span>" + reason + "</div></div>";
+            }).join("");
+        } catch (error) { console.error(error); }
+    }
+
+    /* ───────── charts ───────── */
+    const chartsAvailable = () => typeof Chart === "function";
+
+    function baseOptions(yTick) {
+        return {
+            responsive: true, maintainAspectRatio: false, animation: false,
+            interaction: { mode: "index", intersect: false },
+            scales: {
+                x: { grid: { display: false }, border: { display: false }, ticks: { color: "#8b96a1", maxTicksLimit: 6, maxRotation: 0 } },
+                y: { grid: { color: "rgba(255,255,255,.06)" }, border: { display: false }, ticks: { color: "#8b96a1", callback: yTick, maxTicksLimit: 6 } }
             },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                animation: false,
-                interaction: {mode: "index", intersect: false},
-                scales: {
-                    x: {grid: {color: "#303438"}, ticks: {color: "#a6afb7", maxTicksLimit: 8}},
-                    y: {beginAtZero: true, grid: {color: "#303438"}, ticks: {color: "#a6afb7", callback: value => `${value} W`}}
-                },
-                plugins: {legend: {display: false}}
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    backgroundColor: "#1a2027", borderColor: "rgba(255,255,255,.14)", borderWidth: 1, padding: 10, cornerRadius: 10,
+                    titleColor: "#eef2f5", bodyColor: "#b4bdc6", boxPadding: 4, usePointStyle: true
+                }
             }
+        };
+    }
+
+    function clockLabel(timestamp, withDate) {
+        return new Date(timestamp * 1000).toLocaleTimeString([], {
+            month: withDate ? "short" : undefined, day: withDate ? "numeric" : undefined, hour: "2-digit", minute: "2-digit"
         });
-    } catch (error) {
-        console.error("Unable to load Tapo energy history:", error);
     }
-}
 
-function formatUptime(seconds) {
-    if (seconds === null || seconds === undefined) return "--";
-
-    seconds = Number(seconds);
-    const days = Math.floor(seconds / 86400);
-    seconds %= 86400;
-    const hours = Math.floor(seconds / 3600);
-    seconds %= 3600;
-    const minutes = Math.floor(seconds / 60);
-
-    if (days > 0) return `${days}d ${hours}h`;
-    if (hours > 0) return `${hours}h ${minutes}m`;
-    return `${minutes}m`;
-}
-
-async function loadSystem() {
-    try {
-        const data = await api("/api/system");
-
-        document.getElementById("cpu").innerText =
-            data.cpu_percent !== null ? `${Number(data.cpu_percent).toFixed(1)}%` : "--";
-
-        document.getElementById("memory").innerText =
-            data.memory_percent !== null ? `${Number(data.memory_percent).toFixed(1)}%` : "--";
-
-        document.getElementById("disk").innerText =
-            data.disk_percent !== null ? `${Number(data.disk_percent).toFixed(1)}%` : "--";
-
-        document.getElementById("pi-temp").innerText =
-            data.temperature !== null ? `${Number(data.temperature).toFixed(1)}°C` : "--";
-
-        document.getElementById("uptime").innerText =
-            formatUptime(data.uptime_seconds);
-
-        document.getElementById("mqtt-health").innerText =
-            (await api("/api/status")).printer.connected ? "Connected" : "Offline";
-
-        const availableMetrics = [data.cpu_percent, data.memory_percent, data.disk_percent]
-            .filter(value => value !== null);
-        document.getElementById("system-health").innerText =
-            availableMetrics.length ? "Connected" : "Limited data";
-    } catch (error) {
-        document.getElementById("system-health").innerText = "Unavailable";
-        console.error(error);
+    async function loadTemperatureChart() {
+        if (!chartsAvailable()) { return; }
+        try {
+            const data = await api("/api/temperature?range=" + encodeURIComponent(temperatureRange));
+            const labels = data.map(item => clockLabel(item.timestamp, false));
+            const series = key => data.map(item => item[key]);
+            if (!temperatureChart) {
+                const line = (label, color, key) => ({
+                    label, data: series(key), borderColor: color, backgroundColor: color, tension: .35, spanGaps: true,
+                    pointRadius: 0, pointHoverRadius: 4, borderWidth: 2
+                });
+                temperatureChart = new Chart($("#temperature-chart").getContext("2d"), {
+                    type: "line",
+                    data: { labels, datasets: [line("Nozzle", "#ff7a59", "nozzle"), line("Bed", "#ffb454", "bed"), line("Chamber", "#6cb6ff", "chamber")] },
+                    options: baseOptions(value => value + "°")
+                });
+            } else {
+                temperatureChart.data.labels = labels;
+                ["nozzle", "bed", "chamber"].forEach((key, index) => { temperatureChart.data.datasets[index].data = series(key); });
+                temperatureChart.update("none");
+            }
+            $("#temperature-chart").parentElement.toggleAttribute("data-empty", !data.length);
+        } catch (error) { console.error(error); }
     }
-}
 
-loadStatus();
-loadSettings();
-loadEvents();
-loadPrintHistory();
-loadPrintSummary();
-loadTemperatureChart();
-loadTapoHistory();
-loadSystem();
+    async function loadTapoHistory() {
+        if (!chartsAvailable()) { return; }
+        try {
+            const data = await api("/api/tapo/history?range=" + encodeURIComponent(tapoRange));
+            const labels = data.map(item => clockLabel(item.timestamp, tapoRange === "7d"));
+            const values = data.map(item => item.current_power_w);
+            if (!tapoChart) {
+                const options = baseOptions(value => value + " W");
+                options.scales.y.beginAtZero = true;
+                tapoChart = new Chart($("#tapo-power-chart").getContext("2d"), {
+                    type: "line",
+                    data: {
+                        labels,
+                        datasets: [{
+                            label: "Power draw (W)", data: values, borderColor: "#3ddc97", fill: true, tension: .3, spanGaps: true,
+                            pointRadius: 0, pointHoverRadius: 4, borderWidth: 2,
+                            backgroundColor: context => {
+                                const { ctx, chartArea } = context.chart;
+                                if (!chartArea) return "rgba(61,220,151,.15)";
+                                const gradient = ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
+                                gradient.addColorStop(0, "rgba(61,220,151,.30)");
+                                gradient.addColorStop(1, "rgba(61,220,151,0)");
+                                return gradient;
+                            }
+                        }]
+                    },
+                    options
+                });
+            } else {
+                tapoChart.data.labels = labels;
+                tapoChart.data.datasets[0].data = values;
+                tapoChart.update("none");
+            }
+            $("#tapo-power-chart").parentElement.toggleAttribute("data-empty", !data.length);
+        } catch (error) { console.error("Unable to load Tapo energy history:", error); }
+    }
 
-setInterval(loadEvents, 10000);
-setInterval(loadPrintHistory, 30000);
-setInterval(loadPrintSummary, 60000);
-setInterval(loadTemperatureChart, 30000);
-setInterval(loadTapoHistory, 60000);
-setInterval(loadSystem, 10000);
+    window.addEventListener("viewchange", event => {
+        if (event.detail.view !== "insights") return;
+        requestAnimationFrame(() => { temperatureChart?.resize(); tapoChart?.resize(); });
+    });
+
+    /* ───────── system health ───────── */
+    function setMeter(id, value) {
+        const fill = $("#" + id + "-fill");
+        if (!fill) return;
+        fill.style.width = clamp(Number(value) || 0) + "%";
+        fill.parentElement.dataset.tone = value >= 95 ? "bad" : value >= 85 ? "warn" : "";
+    }
+
+    async function loadSystem() {
+        try {
+            const data = await api("/api/system");
+            const pct = value => value == null ? "--" : Number(value).toFixed(0) + "%";
+            $("#cpu").textContent = pct(data.cpu_percent);
+            $("#memory").textContent = pct(data.memory_percent);
+            $("#disk").textContent = pct(data.disk_percent);
+            $("#pi-temp").textContent = data.temperature == null ? "--" : Number(data.temperature).toFixed(1) + "°C";
+            $("#uptime").textContent = uptime(data.uptime_seconds);
+            setMeter("cpu", data.cpu_percent);
+            setMeter("memory", data.memory_percent);
+            setMeter("disk", data.disk_percent);
+
+            const metrics = [data.cpu_percent, data.memory_percent, data.disk_percent].filter(value => value != null);
+            const health = $("#system-health");
+            health.classList.remove("online", "busy", "offline");
+            if (!metrics.length) health.textContent = "Limited data";
+            else if (metrics.some(value => value >= 90) || (data.temperature != null && data.temperature >= 80)) {
+                health.textContent = "Under load";
+                health.classList.add("busy");
+            } else {
+                health.textContent = "Healthy";
+                health.classList.add("online");
+            }
+        } catch (error) {
+            $("#system-health").textContent = "Unavailable";
+            console.error(error);
+        }
+    }
+
+    /* ───────── bootstrap ───────── */
+    const socket = typeof io === "function" ? io() : null;
+    if (socket) {
+        socket.on("connect", () => { socketLive = true; });
+        socket.on("disconnect", () => { socketLive = false; });
+        socket.on("connect_error", () => { socketLive = false; });
+        socket.on("status", updateDashboard);
+    }
+
+    function every(milliseconds, task, whenHidden = false) {
+        setInterval(() => { if (whenHidden || !document.hidden) task(); }, milliseconds);
+    }
+
+    loadStatus();
+    loadSettings();
+    loadEvents();
+    loadPrintHistory();
+    loadPrintSummary();
+    loadTemperatureChart();
+    loadTapoHistory();
+    loadSystem();
+
+    every(4000, () => { if (!socketLive) loadStatus(); }, true);
+    every(10000, loadEvents);
+    every(30000, loadPrintHistory);
+    every(60000, loadPrintSummary);
+    every(30000, loadTemperatureChart);
+    every(60000, loadTapoHistory);
+    every(10000, loadSystem);
+
+    document.addEventListener("visibilitychange", () => {
+        if (document.hidden) return;
+        loadStatus(); loadEvents(); loadTemperatureChart(); loadTapoHistory(); loadSystem();
+    });
+})();

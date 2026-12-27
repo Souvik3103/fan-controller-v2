@@ -15,8 +15,8 @@ function updateLEDPanel(data) {
     el("led-printer-state").textContent = "Printer · " + data.printer_state;
     el("led-color").textContent = data.color ? ledHex(data.color) : "Output unavailable";
     const brightness = data.effective_brightness;
-    el("led-swatch").style.background = data.color
-        ? "rgb(" + data.color.map(v => Math.round(v * brightness / 100)).join(",") + ")" : "#30372f";
+    if (data.color) el("led-swatch").style.setProperty("--led", "rgb(" + data.color.map(v => Math.round(v * brightness / 100)).join(",") + ")");
+    else el("led-swatch").style.removeProperty("--led");
     el("led-effective").textContent = data.connected ? "Effective brightness · " + brightness + "%" : "Effective brightness unavailable";
     el("led-reset").disabled = !data.failure_latched;
     el("led-help").textContent = data.hardware_error
@@ -45,6 +45,7 @@ function updateLEDPanel(data) {
         el("led-power").checked = data.effective_power ?? data.power;
         el("led-auto").checked = data.automatic;
         el("led-brightness").value = data.brightness;
+        if (window.UI) UI.paintRange(el("led-brightness"));
         el("led-brightness-value").textContent = data.brightness + "%";
         el("led-rgb").value = ledHex(data.rgb);
         el("led-rgb").disabled = data.automatic;
@@ -62,9 +63,11 @@ function saveLED(values, reset = false) {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Could not save LED settings.");
         saved = true;
-        ledElement("led-message").textContent = reset ? "Failure reset requested." : "LED settings saved.";
+        if (window.UI) UI.toast(reset ? "Failure state reset requested." : "LED settings saved.", { kind: "success", title: "Lighting" });
+        else ledElement("led-message").textContent = reset ? "Failure reset requested." : "LED settings saved.";
     }).catch(error => {
-        ledElement("led-message").textContent = error.message;
+        if (window.UI) UI.toast(error.message, { kind: "danger", title: "Lighting" });
+        else ledElement("led-message").textContent = error.message;
     }).finally(async () => {
         try {
             const response = await fetch("/api/led");

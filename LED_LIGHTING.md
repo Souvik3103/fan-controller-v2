@@ -87,7 +87,7 @@ sudo systemctl status fan-controller-v2 --no-pager
 journalctl -u fan-controller-v2 -n 80 --no-pager
 ```
 
-Open the dashboard and select Lighting. The service continues to run as its
+Open the dashboard and select Control, then LED lighting. The service continues to run as its
 configured user.
 
 ## Rollback
@@ -147,7 +147,7 @@ is retained when LED power is enabled.
 
 The initial coordinates are Kolkata (22.5726, 88.3639) and the time zone is
 Asia/Kolkata. Set the actual latitude, longitude and IANA time zone under
-Lighting and save the schedule. Sunrise and sunset are calculated locally.
+Location and time zone in the LED lighting panel and save the schedule. Sunrise and sunset are calculated locally.
 
 The LED power toggle takes manual control and disables the night schedule.
 Enable Night lighting and save to resume scheduling. Colour mode and brightness
