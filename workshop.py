@@ -38,6 +38,7 @@ class Workshop:
         self.power_anomaly = None
         self.power_anomaly_since = None
         self.power_alerted = False
+        self.last_prune = 0
         self.stop_event = threading.Event()
         self.thread = None
 
@@ -103,6 +104,12 @@ class Workshop:
     def tick(self, now=None):
         now = time.time() if now is None else now
         config = store.settings()
+        if now - self.last_prune >= 3600:
+            try:
+                store.prune_media(config["media_retention_days"], config["media_max_gb"])
+            except Exception:
+                add_event("WORKSHOP", "Media retention pruning failed")
+            self.last_prune = now
         printer, tapo = self.bambu.get_state(), self.tapo.get_state()
         valid = fresh(printer, now)
         state = printer.get("state") if valid else None

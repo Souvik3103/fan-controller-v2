@@ -276,6 +276,7 @@ class BambuMonitor:
             "error_code": None,
             "print_speed": None,
             "print_type": None,
+            "ams_slots": [],
             "last_update": None,
         }
 
@@ -431,6 +432,30 @@ class BambuMonitor:
 
             if "print_type" in report:
                 self.state["print_type"] = report["print_type"]
+
+            if "ams" in report and isinstance(report["ams"], dict):
+                slots = []
+                ams = report["ams"]
+                trays = ams.get("tray") or ams.get("tray_info") or []
+                if isinstance(trays, dict):
+                    trays = list(trays.values())
+                if not trays:
+                    for unit in ams.get("ams", []) if isinstance(ams.get("ams"), list) else []:
+                        unit_trays = unit.get("tray") or unit.get("tray_info") or []
+                        if isinstance(unit_trays, list):
+                            trays.extend(unit_trays)
+                for tray in trays:
+                    if not isinstance(tray, dict):
+                        continue
+                    slot_id = tray.get("tray_id") or tray.get("id")
+                    if slot_id is not None:
+                        slots.append({
+                            "slot": str(slot_id),
+                            "tag": tray.get("tag_uid"),
+                            "material": tray.get("tray_type") or tray.get("type"),
+                            "color": tray.get("tray_color") or tray.get("color"),
+                        })
+                self.state["ams_slots"] = slots
 
             if "spd_lvl" in report:
                 self.state["print_speed"] = report["spd_lvl"]

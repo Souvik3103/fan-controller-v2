@@ -134,6 +134,24 @@ class WorkshopTests(unittest.TestCase):
         response = client.post("/api/workshop/settings", json={"auto_pause": True})
         self.assertEqual(response.status_code, 400)
 
+    def test_ams_sync_matches_unique_material(self):
+        sid = store.add_spool("AMS White", "PLA", "#ffffff", 1000, 800)
+        matched = store.sync_ams([{"slot": "1", "material": "PLA", "color": "FFFFFF"}])
+        self.assertEqual(matched, [{"spool_id": sid, "slot": "1", "material": "PLA"}])
+        spool = store.spools()[0]
+        self.assertEqual(spool["ams_slot"], "1")
+
+    def test_maintenance_and_analytics(self):
+        self.tick(0, "RUNNING")
+        self.tick(3600, "FINISH")
+        items = store.maintenance_items()
+        self.assertTrue(items)
+        item = items[0]
+        store.complete_maintenance(item["id"])
+        data = store.analytics()
+        self.assertEqual(data["totals"]["jobs"], 1)
+        self.assertEqual(data["totals"]["completed"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

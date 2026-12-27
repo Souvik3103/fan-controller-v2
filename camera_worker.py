@@ -12,12 +12,11 @@ import feature_store as store
 from camera import CAMERA_BASE_URL, CAMERA_WHEP_PATH, session_path
 
 MEDIA_DIR = Path(os.getenv("WORKSHOP_MEDIA_DIR", Path(__file__).resolve().parent / "data" / "camera")).resolve()
-MAX_BYTES = 2 * 1024 ** 3
-
-
 def media_room():
     MEDIA_DIR.mkdir(parents=True, exist_ok=True)
-    return sum(p.stat().st_size for p in MEDIA_DIR.iterdir() if p.is_file()) < MAX_BYTES
+    max_gb = store.settings()["media_max_gb"]
+    max_bytes = max(1, int(max_gb)) * 1024 ** 3
+    return sum(p.stat().st_size for p in MEDIA_DIR.iterdir() if p.is_file()) < max_bytes
 
 
 def media_path(filename):

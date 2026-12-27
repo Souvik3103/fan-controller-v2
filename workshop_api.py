@@ -15,6 +15,9 @@ def workshop_blueprint(workshop):
             "settings": store.settings(), "status": workshop.status(),
             "jobs": store.jobs(), "spools": store.spools(),
             "months": store.monthly_costs(),
+            "maintenance": store.maintenance_items(),
+            "analytics": store.analytics(),
+            "ams_slots": getattr(workshop.bambu, "get_state", lambda: {})().get("ams_slots", []),
             "media": [{k: v for k, v in item.items() if k != "filename"} for item in store.media()]
         })
 
@@ -37,6 +40,37 @@ def workshop_blueprint(workshop):
             return jsonify(id=sid), 201
         except (ValueError, TypeError, OverflowError) as error:
             return jsonify(error=str(error)), 400
+
+    @api.post("/ams-sync")
+    def ams_sync():
+        slots = workshop.bambu.get_state().get("ams_slots", [])
+        return jsonify(slots=slots, matched=store.sync_ams(slots))
+
+    @api.post("/maintenance/<int:item_id>/complete")
+    def maintenance_complete(item_id):
+        try:
+            store.complete_maintenance(item_id)
+            return jsonify(success=True)
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+
+    @api.post("/maintenance/<int:item_id>")
+    def maintenance_update(item_id):
+        data = request.get_json(silent=True) or {}
+        try:
+            store.update_maintenance(
+                item_id,
+                due_hours=data.get("due_hours"),
+                enabled=data.get("enabled"),
+            )
+            return jsonify(success=True)
+        except (ValueError, TypeError) as error:
+            return jsonify(error=str(error)), 400
+
+    @api.post("/media/prune")
+    def prune_media():
+        config = store.settings()
+        return jsonify(store.prune_media(config["media_retention_days"], config["media_max_gb"]))
 
     @api.post("/jobs/<int:job_id>/materials")
     def materials(job_id):

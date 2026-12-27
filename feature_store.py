@@ -1,8 +1,10 @@
 """Persistent workshop features, job costs and media metadata."""
 import json
+import os
 from contextlib import closing
 import time
 from datetime import datetime
+from pathlib import Path
 
 from database import get_db
 
@@ -12,14 +14,20 @@ DEFAULTS = {
     "watch_threshold": 0.22, "watch_samples": 3,
     "auto_shutdown": False, "shutdown_minutes": 15, "cool_nozzle": 45,
     "electricity_rate": 0.0, "currency": "INR",
-    "notifications": True, "power_alert_watts": 500.0, "power_low_watts": 5.0
+    "notifications": True, "power_alert_watts": 500.0, "power_low_watts": 5.0,
+    "media_retention_days": 30, "media_max_gb": 2,
+    "camera_brightness": 100, "camera_contrast": 100,
+    "camera_mirror": False, "camera_flip": False
 }
-BOOLS = {"auto_timelapse", "monitor_enabled", "auto_pause", "auto_shutdown", "notifications"}
+BOOLS = {"auto_timelapse", "monitor_enabled", "auto_pause", "auto_shutdown", "notifications",
+         "camera_mirror", "camera_flip"}
 RANGES = {
     "timelapse_interval": (5, 300, int), "watch_threshold": (0.05, 0.95, float),
     "watch_samples": (2, 20, int), "shutdown_minutes": (1, 240, int),
     "cool_nozzle": (25, 60, float), "electricity_rate": (0, 10000, float),
-    "power_alert_watts": (1, 10000, float), "power_low_watts": (0, 10000, float)
+    "power_alert_watts": (1, 10000, float), "power_low_watts": (0, 10000, float),
+    "media_retention_days": (1, 3650, int), "media_max_gb": (1, 500, int),
+    "camera_brightness": (50, 200, int), "camera_contrast": (50, 200, int)
 }
 
 
@@ -44,10 +52,32 @@ def init_features():
           id INTEGER PRIMARY KEY, job_id INTEGER, kind TEXT NOT NULL, filename TEXT NOT NULL,
           created REAL NOT NULL, note TEXT
         );
+        CREATE TABLE IF NOT EXISTS maintenance_items (
+          id INTEGER PRIMARY KEY, name TEXT NOT NULL, due_hours REAL NOT NULL,
+          current_hours REAL NOT NULL DEFAULT 0, last_done REAL,
+          enabled INTEGER NOT NULL DEFAULT 1
+        );
         """)
         if "currency" not in {r["name"] for r in db.execute("PRAGMA table_info(spools)")}:
             db.execute("ALTER TABLE spools ADD COLUMN currency TEXT NOT NULL DEFAULT 'INR'")
+        spool_columns = {r["name"] for r in db.execute("PRAGMA table_info(spools)")}
+        if "ams_slot" not in spool_columns:
+            db.execute("ALTER TABLE spools ADD COLUMN ams_slot TEXT")
+        if "ams_tag" not in spool_columns:
+            db.execute("ALTER TABLE spools ADD COLUMN ams_tag TEXT")
+        if "ams_synced" not in spool_columns:
+            db.execute("ALTER TABLE spools ADD COLUMN ams_synced REAL")
         db.execute("INSERT OR IGNORE INTO feature_settings VALUES (1, ?)", (json.dumps(DEFAULTS),))
+        if db.execute("SELECT COUNT(*) FROM maintenance_items").fetchone()[0] == 0:
+            db.executemany(
+                "INSERT INTO maintenance_items(name,due_hours,current_hours) VALUES (?,?,0)",
+                [
+                    ("Clean the build plate", 500),
+                    ("Clean the nozzle and extruder", 100),
+                    ("Inspect lubricated moving parts", 250),
+                    ("Replace nozzle if worn", 1000),
+                ],
+            )
 
 
 def settings():
@@ -207,3 +237,152 @@ def media_item(media_id):
 def remove_media(media_id):
     with closing(get_db()) as db, db:
         db.execute("DELETE FROM camera_media WHERE id=?", (media_id,))
+
+
+def sync_ams(slots):
+    """Match reported AMS Lite slots to existing inventories without inventing weights."""
+    now = time.time()
+    matched = []
+    if not isinstance(slots, list):
+        return matched
+    with closing(get_db()) as db, db:
+        spools = [dict(row) for row in db.execute("SELECT * FROM spools")]
+        for slot in slots:
+            slot_id = str(slot.get("slot") or slot.get("tray_id") or "")
+            material = str(slot.get("material") or slot.get("tray_type") or "").strip()
+            color = str(slot.get("color") or slot.get("tray_color") or "").strip().lower()
+            tag = str(slot.get("tag") or slot.get("tag_uid") or "").strip()
+            candidates = []
+            if tag:
+                candidates = [s for s in spools if str(s.get("ams_tag") or "").lower() == tag.lower()]
+            if not candidates and slot_id:
+                candidates = [s for s in spools if str(s.get("ams_slot") or "") == slot_id]
+            if not candidates and material:
+                candidates = [s for s in spools if s["material"].upper() == material.upper()]
+                if color:
+                    candidates = [s for s in candidates if s["color"].strip().lower() in (color, "#" + color)]
+            if len(candidates) == 1:
+                spool = candidates[0]
+                db.execute(
+                    "UPDATE spools SET ams_slot=?,ams_tag=?,ams_synced=? WHERE id=?",
+                    (slot_id or None, tag or None, now, spool["id"]),
+                )
+                matched.append({"spool_id": spool["id"], "slot": slot_id, "material": material})
+    return matched
+
+
+def maintenance_items():
+    with closing(get_db()) as db, db:
+        rows = db.execute("SELECT * FROM maintenance_items ORDER BY due_hours ASC").fetchall()
+        jobs = db.execute(
+            "SELECT COALESCE(SUM(CASE WHEN ended IS NOT NULL THEN ended-started ELSE 0 END),0)/3600 "
+            "FROM workshop_jobs"
+        ).fetchone()[0]
+    result = []
+    for row in rows:
+        item = dict(row)
+        used = max(0.0, float(jobs) - float(item["current_hours"])) if item["enabled"] else 0.0
+        item["remaining_hours"] = max(0, item["due_hours"] - used)
+        item["due"] = used >= item["due_hours"]
+        result.append(item)
+    return result
+
+
+def update_maintenance(item_id, due_hours=None, enabled=None):
+    with closing(get_db()) as db, db:
+        row = db.execute("SELECT id FROM maintenance_items WHERE id=?", (item_id,)).fetchone()
+        if not row:
+            raise ValueError("Maintenance item not found")
+        if due_hours is not None:
+            due_hours = float(due_hours)
+            if not 1 <= due_hours <= 100000:
+                raise ValueError("Maintenance interval is out of range")
+            db.execute("UPDATE maintenance_items SET due_hours=? WHERE id=?", (due_hours, item_id))
+        if enabled is not None:
+            if not isinstance(enabled, bool):
+                raise ValueError("Enabled must be true or false")
+            db.execute("UPDATE maintenance_items SET enabled=? WHERE id=?", (int(enabled), item_id))
+
+
+def complete_maintenance(item_id):
+    with closing(get_db()) as db, db:
+        row = db.execute("SELECT id FROM maintenance_items WHERE id=?", (item_id,)).fetchone()
+        if not row:
+            raise ValueError("Maintenance item not found")
+        jobs = db.execute(
+            "SELECT COALESCE(SUM(CASE WHEN ended IS NOT NULL THEN ended-started ELSE 0 END),0)/3600 "
+            "FROM workshop_jobs"
+        ).fetchone()[0]
+        db.execute(
+            "UPDATE maintenance_items SET current_hours=?,last_done=? WHERE id=?",
+            (float(jobs), time.time(), item_id),
+        )
+
+
+def analytics():
+    with closing(get_db()) as db, db:
+        daily = [dict(r) for r in db.execute("""
+          SELECT date(started,'unixepoch','localtime') AS day,
+                 COUNT(*) AS jobs,
+                 SUM(state='FINISH') AS completed,
+                 SUM(state='FAILED') AS failed,
+                 SUM(energy_kwh) AS energy_kwh
+          FROM workshop_jobs GROUP BY day ORDER BY day DESC LIMIT 30
+        """)]
+        failures = [dict(r) for r in db.execute("""
+          SELECT state,COUNT(*) AS count FROM workshop_jobs
+          WHERE state IN ('FAILED','CANCELLED','INTERRUPTED') GROUP BY state
+        """)]
+        longest = [dict(r) for r in db.execute("""
+          SELECT name,state,MAX(CASE WHEN ended IS NOT NULL THEN ended-started ELSE started-now_start END) AS seconds
+          FROM (
+            SELECT name,state,started,ended,(strftime('%s','now') - started) AS now_start
+            FROM workshop_jobs
+          ) GROUP BY name ORDER BY seconds DESC LIMIT 10
+        """)]
+        totals = dict(db.execute("""
+          SELECT COUNT(*) AS jobs,
+                 SUM(state='FINISH') AS completed,
+                 SUM(state='FAILED') AS failed,
+                 COALESCE(SUM(energy_kwh),0) AS energy_kwh
+          FROM workshop_jobs
+        """).fetchone())
+    return {"daily": daily, "failures": failures, "longest": longest, "totals": totals}
+
+
+def prune_media(days, max_gb):
+    cutoff = time.time() - max(1, int(days)) * 86400
+    media_dir = Path(os.getenv("WORKSHOP_MEDIA_DIR",
+                              Path(__file__).resolve().parent / "data" / "camera")).resolve()
+    deleted = []
+    with closing(get_db()) as db:
+        rows = [dict(r) for r in db.execute(
+            "SELECT * FROM camera_media WHERE created < ? ORDER BY created ASC", (cutoff,)
+        )]
+    for item in rows:
+        path = media_dir / item["filename"]
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            continue
+        remove_media(item["id"])
+        deleted.append(item["id"])
+
+    limit = max(1, int(max_gb)) * 1024 ** 3
+    if media_dir.is_dir():
+        for path in sorted(media_dir.iterdir(), key=lambda p: p.stat().st_mtime if p.is_file() else float("inf")):
+            if not path.is_file():
+                continue
+            total = sum(p.stat().st_size for p in media_dir.iterdir() if p.is_file())
+            if total <= limit:
+                break
+            with closing(get_db()) as db:
+                row = db.execute("SELECT id FROM camera_media WHERE filename=?", (path.name,)).fetchone()
+            try:
+                path.unlink()
+            except OSError:
+                continue
+            if row:
+                remove_media(row["id"])
+                deleted.append(row["id"])
+    return {"deleted": len(set(deleted))}
