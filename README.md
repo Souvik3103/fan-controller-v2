@@ -1,256 +1,228 @@
-# Bambu A1 Fan Controller Dashboard v2
+# Bambu Lab Dashboard / Fan Controller v2
 
-Features:
-- Bambu MQTT monitoring
-- Live printer activity/stage
-- Manual/Bambu fan modes
-- Custom hour/minute/second timer
-- Resume/Pause/Stop controls
-- Estimated finish time
-- Temperature history with 15m/1h/6h/24h ranges
-- Print history
-- System monitoring
-- Latest 10 scrollable events
-- SQLite persistence
-- systemd-friendly background operation
+A self-hosted dashboard I built for my Bambu Lab A1 and Raspberry Pi workshop
+setup. It brings printer status, ventilation, lighting, power monitoring and
+camera tools into one browser UI. This is a personal project, not an official
+Bambu Lab product.
 
-## A1 dashboard
+**Trying it with another Bambu printer?** I'd love feedback, especially your
+printer model and firmware version, what works, and what doesn't. It was built
+around an A1; other models, firmware versions and cloud API changes may behave
+differently. In particular, the A1's reported chamber value is not a real
+chamber measurement. Don't assume another model's readings or controls have
+been verified.
 
-The dashboard has four views, reachable from the top bar (a bottom tab bar on
-phones). Links such as `/#control` open a view directly, and the older anchors
-(`#camera-tools`, `#printer-power`, `#thermal`, `#settings`) still work.
+## My setup
 
-- **Live**: camera, print progress ring, pause/resume/stop, nozzle, bed and
-  chamber temperatures, and an at-a-glance row for fan, LED strip, printer
-  outlet and printer link. The A1 has no chamber sensor, so its chamber value
-  is a constant 5 °C.
-- **Control**: ventilation and fan automation, LED lighting with the night
-  schedule, Tapo printer power, and the browser camera tools (case light,
-  timelapse, scene monitoring).
-- **Insights**: temperature and power charts, print history, events and host
-  health.
-- **Workshop**: recordings gallery, spools and print costs, maintenance,
-  analytics and automation settings.
+- Bambu Lab A1, connected through Bambu's cloud MQTT service.
+- Raspberry Pi running this Python dashboard and a GPIO-controlled ventilation
+  fan relay.
+- Tapo P110 smart plug for printer power and energy monitoring.
+- A separate camera server providing a WebRTC/WHEP stream, plus an optional
+  GPIO-controlled case light.
+- A 24-pixel WS2812B LED strip driven from the Pi's SPI port.
 
-Stop, printer power-off (typed `POWER OFF`), media deletion and enabling
-auto-pause or auto-shutdown ask for confirmation in the page. Telemetry is
-flagged as stale only while a print is active, because an idle A1 reports
-slowly.
+You don't need all of this hardware to try the dashboard. Start with the
+[printer-only setup](#quick-start-printer-only), then add the pieces you have.
+The dashboard offers:
 
-Socket.IO and Chart.js are vendored in `static/vendor/`, so the dashboard works
-without internet access.
+- Live printer state, progress, temperatures and pause/resume/stop.
+- Fan timer and print-state automation, temperature charts and events.
+- Optional power monitoring, camera, lighting, and workshop tools such as
+  timelapses, spool/cost tracking, maintenance and Telegram notifications.
 
-For a UI-only update, keep a copy of `templates/dashboard.html`,
-`templates/led.html`, `templates/workshop.html`, `static/console.css`,
-`static/ui.js`, `static/dashboard.js`, `static/led.js` and
-`static/workshop.js`. On the Pi, wait for an idle printer and completed fan
-cooldown, then restart `fan-controller-v2.service` to reload cached templates.
-Refresh `http://192.168.1.50:5001/` and check the camera, live status and
-controls. To roll back, restore those files together and repeat the idle
-restart and refresh. No database migration or hardware change is needed.
+The UI has **Live**, **Control**, **Insights**, and **Workshop** views.
+Socket.IO and Chart.js are included locally, but the printer connection uses
+the internet and Bambu's cloud.
 
-## Install
+## Before you start
 
-```bash
-cd /home/souvikroy/fan-controller-v2
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-nano .env
-```
+- A Bambu printer linked to your Bambu account and connected to the cloud.
+- A Raspberry Pi with Python 3, `venv`, `pip`, and network access. The project
+  was built for a Pi; other Linux hosts may work for a mock-GPIO test but are
+  not verified. Camera dependencies may need multimedia build packages if
+  Python wheels aren't available.
+- Your Bambu cloud **numeric user ID**, **access token**, and printer
+  **device ID/serial**. This implementation uses cloud MQTT, not LAN-only
+  mode. A printer's LAN access code is not the cloud access token.
 
-Put your real Bambu values in `.env`.
+The app does not currently have a Bambu login or token acquisition screen.
+You need to obtain these values yourself. The unofficial
+[OpenBambuAPI cloud reference](https://github.com/Doridian/OpenBambuAPI/blob/main/cloud-http.md)
+describes cloud login, the account preference endpoint for `uid`, and the
+bound-device endpoint for `dev_id`. API/login and verification requirements
+can change. Treat the token like a password; never post it, your account
+credentials, or unredacted API responses when asking for help.
 
-For the Tapo P110, add the Tapo account credentials to the same file. The initial outlet address defaults to `192.168.1.2`; after setup, you can change and save it from the dashboard.
+**Security and safety:** The dashboard listens on all interfaces on port 5001
+and has no built-in authentication. Anyone who can reach it can issue
+printer and hardware commands. Use it only on a trusted network; do not expose
+it directly to the internet. This is experimental software: monitor your
+printer, verify actions on the device, and don't rely on it as a safety system.
+Test power and automation only when safe.
 
-```dotenv
-TAPO_USERNAME=your-tapo-account-email
-TAPO_PASSWORD=your-tapo-account-password
-TAPO_P110_IP=192.168.1.2
-```
+## Quick start: printer only
 
-Install the added Tapo client in the project environment before restarting the service:
+This path needs no fan, Tapo, camera or LEDs. The app still initializes its
+integrations and shows their panels; mock GPIO avoids driving a real fan pin.
+The camera and LED hardware can report unavailable. The background timelapse
+option defaults to on, so disable it under **Workshop → Automation** if you
+don't have a camera.
 
-```bash
-cd /home/souvikroy/fan-controller-v2
-source .venv/bin/activate
-pip install -r requirements.txt
-```
+1. Clone the repository and install dependencies:
 
-## Run manually
+   ```bash
+   git clone https://github.com/Souvik3103/fan-controller-v2.git
+   cd fan-controller-v2
+   python3 -m venv .venv
+   . .venv/bin/activate
+   python -m pip install -r requirements.txt
+   cp .env.example .env
+   ```
 
-```bash
-source .venv/bin/activate
-python3 app.py
-```
+2. Edit `.env` and set your values:
 
-Open:
+   ```dotenv
+   BAMBU_MQTT_HOST=us.mqtt.bambulab.com
+   BAMBU_MQTT_PORT=8883
+   BAMBU_USER_ID=your_numeric_user_id
+   BAMBU_ACCESS_TOKEN=your_cloud_access_token
+   BAMBU_DEVICE_ID=your_printer_device_id
+   GPIOZERO_PIN_FACTORY=mock
+   BAMBU_AUTO_FAN=false
+   ```
 
-http://<PI-IP>:5001
+   The host shown is the project's default; your account's cloud region may
+   require a different broker. The app adds `u_` to the user ID itself. Leave
+   Tapo and Telegram credentials blank and `CAMERA_LED_GPIO` unset. The example
+   camera address is specific to my network, not an automatic printer-camera
+   connection. Never commit or share `.env`; `data/` contains private history
+   and media and is also ignored by Git.
 
-## systemd
+3. Start the dashboard:
 
-Create:
+   ```bash
+   python app.py
+   ```
 
-`/etc/systemd/system/fan-controller.service`
+   Open `http://<your-pi-ip>:5001/` from a device on your network. Look for
+   the printer link and live status on **Live**, and `Bambu MQTT connected`
+   in the terminal. Stop with `Ctrl+C`.
 
-Use the service file supplied with this project.
+The mock fan controls only simulate output; they cannot operate hardware.
+`BAMBU_AUTO_FAN=false` disables the fan automation engine, including its
+print-history tracking. Workshop job tracking is separate. Change environment
+settings before starting or restart the app after editing them.
 
-Then:
+## Choose your integrations
 
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now fan-controller
-sudo systemctl status fan-controller
-```
+These are optional **hardware/configuration choices**, not separate packages or
+feature flags: the current app starts the fan, Tapo, camera, lighting and
+workshop components together, installs all dependencies from `requirements.txt`,
+and keeps their UI panels visible. Mix the hardware you have; unavailable
+components may show errors or disconnected status.
 
-Restart after updating the app or service file:
+| What you have | What to configure |
+| --- | --- |
+| Printer only | Use mock GPIO and disable fan automation as above. |
+| Fan and relay | Remove `GPIOZERO_PIN_FACTORY=mock`, set `GPIO_PIN` to the relay's BCM pin (default 17), and set `BAMBU_AUTO_FAN=true` if wanted. Use **Control** to select Bambu mode and configure automation. The relay output is active-high; use a suitable isolated driver and verify its wiring and polarity before connecting a fan. |
+| Tapo P110 | Set account credentials and the plug's IP as described below. Other Tapo models are not confirmed. |
+| Camera | Set `CAMERA_BASE_URL` to a compatible, separately hosted WHEP server. A printer's built-in camera is not automatically supported. |
+| Lighting | Choose the optional GPIO case light, the SPI WS2812B strip, or both. They are separate outputs. |
 
-```bash
-sudo cp /home/souvikroy/fan-controller-v2/fan-controller.service /etc/systemd/system/fan-controller.service
-sudo systemctl daemon-reload
-sudo systemctl restart fan-controller
-sudo systemctl status fan-controller --no-pager
-```
+### Tapo P110
 
-Check the dashboard and API from a client on the LAN:
-
-```bash
-curl -fsS http://192.168.1.50:5001/ >/dev/null && echo "Dashboard is responding"
-curl -fsS http://192.168.1.50:5001/api/status
-curl -fsS http://192.168.1.50:5001/api/print-summary
-```
-
-Logs:
-
-```bash
-journalctl -u fan-controller -f
-```
-
-## Important
-
-Do not commit `.env` or the SQLite database.
-
-Add to `.gitignore`:
-
-```text
-.env
-data/fan.db
-.venv/
-__pycache__/
-*.pyc
-```
-
-## Printer camera
-
-The dashboard connects to the existing Raspberry Pi WebRTC/WHEP stream. The
-default camera page is `http://192.168.1.50:8091` and the stream endpoint is
-`/whep/cam/whep`. Set `CAMERA_BASE_URL` in the controller's `.env` if the
-camera server address changes. The browser must be able to reach the camera's
-WebRTC media connection on the LAN as well as the dashboard.
-
-The camera panel provides live video, reconnect, fullscreen, JPEG snapshots,
-and browser-based timelapse capture. Timelapses stay in the open tab's memory.
-Stop capture and download the video before closing or refreshing the tab.
-Capture is limited to 600 frames. Video export depends on browser support for
-MediaRecorder and canvas capture.
-
-**Spaghetti watch** is an experimental scene-change warning. Set a baseline
-while the bed is visible. It checks for persistent changes every three seconds
-and can warn about normal print movement or lighting changes. It can miss
-failures and does not identify spaghetti reliably. It does not pause the
-printer. Keep the tab open while watching and inspect the camera when alerted.
-
-### Optional case light
-
-Configure an unused BCM GPIO number in the controller's `.env` only after
-choosing a suitable low-voltage light driver or relay. Leave it unset to keep
-the light control disabled. The pin must differ from `GPIO_PIN`, used by the
-fan. Do not connect a light strip directly to a GPIO pin.
+Set these in `.env`, then restart the app:
 
 ```dotenv
-CAMERA_BASE_URL=http://192.168.1.50:8091
-# Set this to your chosen unused BCM GPIO number
-# CAMERA_LED_GPIO=
-# Set false for an active-low driver
+TAPO_USERNAME=your_tapo_account_email
+TAPO_PASSWORD=your_tapo_account_password
+TAPO_P110_IP=your_plug_ip
+```
+
+The P110 must be reachable on the local network. Its address can also be
+changed and saved in **Control → Printer power**; a saved address in the
+database takes precedence over the initial `.env` value. The dashboard can
+switch printer power and estimate energy costs. Never cut power during an
+active print or while the printer needs to cool down. Auto-shutdown is opt-in.
+
+### Camera and case light
+
+The camera server must expose `/whep/cam/whep` under `CAMERA_BASE_URL`, and
+the browser and controller must be able to reach it, including its WebRTC
+media connection. This project does not set up that server.
+
+```dotenv
+CAMERA_BASE_URL=http://your-camera-server-ip:8091
+# Optional, unused BCM pin for a suitable case-light driver or relay:
+CAMERA_LED_GPIO=
 CAMERA_LED_ACTIVE_HIGH=true
 ```
 
-Restart the dashboard service after changing the environment or code. The
-light output is initialized when first used and is turned off on a clean
-controller shutdown.
+Choose a case-light pin different from `GPIO_PIN` and SPI's GPIO10. Don't
+connect a light directly to a GPIO pin. Restart after changing `.env`.
+Browser timelapses remain in the open tab until downloaded and are limited to
+600 frames. Server-side timelapses use the same WHEP stream, consume CPU and
+are saved in `data/camera` by default.
 
-## Background workshop tools
+Scene-change monitoring is experimental: it can miss failures or flag normal
+movement or lighting changes. It is not a trained spaghetti detector.
+Automatic pause is disabled by default; verify the warnings before enabling it.
 
-The **Print operations** section provides server-side timelapses, scene-change
-alerts, spool inventory, cost tracking, Telegram notifications and opt-in
-power automation. The background worker runs while the controller service is
-running, even when the dashboard tab is closed.
+### WS2812B strip
 
-Install the updated dependencies in the Pi's project environment:
+My strip uses SPI0 MOSI (GPIO10), an external 5 V supply and a shared ground.
+See [LED_LIGHTING.md](LED_LIGHTING.md) for wiring, SPI setup, permissions and
+controls. Don't connect the strip directly to a GPIO power pin. The app assumes
+24 pixels; night lighting defaults to Kolkata's coordinates and time zone, so
+set your own location in the lighting panel.
+
+### Telegram and workshop options
+
+For notifications, create a Telegram bot, start a chat, and set
+`TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in `.env`; keep the token private.
+Configure timelapse, monitoring, costs and power automation under **Workshop →
+Automation**. Automatic pause and power-off are disabled by default; background
+timelapse is enabled by default. Some settings are persisted in SQLite and
+survive restarts. Media retention defaults to 30 days and 2 GiB.
+
+## Run on startup with systemd
+
+The included [fan-controller.service](fan-controller.service) is **my setup's
+template**, not a ready-to-use unit for every machine. Edit its `User`, `Group`,
+`WorkingDirectory` and `ExecStart` for your account and clone path. Adjust
+`SupplementaryGroups` for available GPIO/SPI groups and your hardware. For a
+printer-only install, keep the mock GPIO setting in `.env`.
+
+After editing the template, install it and start the service:
 
 ```bash
-cd /home/souvikroy/fan-controller-v2
-source .venv/bin/activate
-python -m pip install -r requirements.txt
+sudo cp fan-controller.service /etc/systemd/system/fan-controller.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now fan-controller.service
+sudo systemctl status fan-controller.service --no-pager
 ```
 
-This adds aiortc, PyAV and Pillow for camera decoding and video encoding.
-Installation on some Pi/Python combinations may require system multimedia
-build dependencies if wheels are unavailable. Camera processing uses CPU.
-The existing WHEP camera endpoint must be reachable from the controller.
+Use `sudo systemctl restart fan-controller.service` after configuration changes
+and `journalctl -u fan-controller.service -f` for logs. Wait until printing
+and fan cooldown are complete before restarting. Existing deployments may use
+a different service name; check that before modifying them.
 
-Set optional Telegram credentials in `.env` after creating a bot and starting
-a chat with it. Obtain the chat ID for the intended conversation and keep the
-bot token private.
+## Troubleshooting
 
-```dotenv
-TELEGRAM_BOT_TOKEN=
-TELEGRAM_CHAT_ID=
-# Optional absolute path, defaults to data/camera under the project
-# WORKSHOP_MEDIA_DIR=/home/souvikroy/fan-controller-v2/data/camera
-```
+- **Printer disconnected:** check the cloud broker/region, internet
+  connectivity, numeric user ID, token and device ID. Tokens can expire. Check
+  the app or service logs without sharing credentials.
+- **GPIO error at startup:** use `GPIOZERO_PIN_FACTORY=mock` for printer-only
+  testing, or check Pi GPIO support, permissions, pin conflicts and wiring.
+- **Camera or LED unavailable:** those panels remain present without hardware.
+  Check the WHEP endpoint or SPI wiring and permissions if you use them.
+- **Tapo disconnected:** check credentials, network reachability and the saved
+  plug IP in the dashboard.
+- **No print history:** the fan automation engine's history requires Bambu mode
+  and enabled automation; printer-only mode disables that engine.
 
-Restart the actual dashboard service after installation, when no print is
-active. For the previously used service name:
-
-```bash
-sudo systemctl restart fan-controller-v2
-sudo systemctl status fan-controller-v2 --no-pager
-```
-
-### How the features behave
-
-- Automatic timelapse is enabled by default. A background recording starts
-  when a fresh RUNNING state is observed and is finalized when the job ends.
-  Recordings can be split by camera or controller interruptions. Files are
-  saved under `data/camera` by default. The worker stops adding media when
-  that directory reaches 2 GiB. Delete old items in the gallery to free space.
-- Scene monitoring is disabled by default. It compares small grayscale images
-  to an adaptive baseline every five seconds. It can miss failures or flag
-  ordinary motion and lighting changes. It has no trained spaghetti model.
-  Repeated alerts can request a pause only when explicitly enabled and the
-  printer reports a fresh RUNNING state. Verify results before enabling pause.
-- Automatic power off is disabled by default. After a witnessed successful
-  completion it waits for the configured cooldown and a fresh idle/finished
-  state and nozzle temperature at or below the configured limit. Stale or
-  active states cancel shutdown. Restarting the controller clears pending
-  shutdowns. The power-on button waits up to three minutes for connectivity.
-- Electricity costs use trapezoidal integration of available P110 watt readings
-  during each tracked job. Gaps over 45 seconds are excluded. Set the price
-  per kWh before the job starts. Missing data makes the estimate incomplete.
-- Add spools with their initial filament weight and purchase price. Allocate
-  grams to jobs manually or import the `filament used [g]` line from a sliced
-  `.gcode` file up to 30 MB. Map each estimate to its spool. Completed job
-  allocations reduce estimated remaining stock. Costs use the currency set
-  when the job and spool were created.
-- Telegram delivery is best effort with a bounded queue and retries. Anomaly
-  messages include the saved image. Local events remain available when
-  Telegram is not configured. The test button sends a real message.
-
-See [FUTURE_ENHANCEMENTS.md](FUTURE_ENHANCEMENTS.md) and [TODO.md](TODO.md).
-
-## WS2812B printer lighting
-
-See [LED_LIGHTING.md](LED_LIGHTING.md) for the SPI configuration, dashboard controls, deployment and rollback.
+When reporting a problem, include your model, firmware, host, the optional
+hardware in use, and relevant **redacted** logs. See
+[FUTURE_ENHANCEMENTS.md](FUTURE_ENHANCEMENTS.md) and [TODO.md](TODO.md) for
+known ideas and unfinished work.
